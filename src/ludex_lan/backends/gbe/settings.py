@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 SECTION = "[user::general]"
@@ -15,21 +16,39 @@ def user_ini(pfx: Path) -> Path:
 
 
 def set_user(path: Path, name: str, steam_id: int) -> None:
-    """Set ``account_name`` and ``account_steamid`` in ``[user::general]``, keeping every other line."""
+    """Set ``account_name`` and ``account_steamid`` in ``[user::general]``, keeping every other line.
+
+    gbe reads the file with a case-insensitive ini parser where the last assignment wins, so earlier assignments
+    of these keys are removed whatever their case.
+    """
     if not name or any(c in name for c in "\r\n="):
         raise ValueError(f"{name!r} cannot be a gbe account name")
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         lines = []
-    header = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
-    if header is None:
+    if not any(line.strip().lower() == SECTION for line in lines):
         lines.append(SECTION)
-        header = len(lines) - 1
-    end = next((i for i in range(header + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
-    kept = [line for line in lines[header + 1 : end] if line.partition("=")[0].strip() not in KEYS]
-    lines[header + 1 : end] = [f"account_name={name}", f"account_steamid={steam_id}", *kept]
+    out: list[str] = []
+    ours = False
+    first = True
+    for line in lines:
+        text = line.strip().lower()
+        if text.startswith("["):
+            ours = text == SECTION
+        elif ours and line.partition("=")[0].strip().lower() in KEYS:
+            continue
+        out.append(line)
+        if ours and text == SECTION and first:
+            out += [f"account_name={name}", f"account_steamid={steam_id}"]
+            first = False
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write("\n".join(out) + "\n")
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise

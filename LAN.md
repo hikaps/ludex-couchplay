@@ -50,8 +50,9 @@ per player, or [ludex-couchplay](https://github.com/hikaps/ludex-couchplay) for 
 need only a shared network, such as a LAN or a VPN that passes UDP broadcast (gbe finds peers by broadcast).
 
 The agent is another gbe peer. Players are listed as soon as their game announces itself, by Steam id until the game
-sends its name. A game sends its name, app id and lobby when it creates or leaves a lobby, so **a player can be invited
-only once their game has a lobby** (host or open one first); the picker says so otherwise.
+sends its name. A game sends its name, app id and lobby when it creates or leaves a lobby, so **an invite can only be
+sent once the inviter's game has a lobby** (host or open one first); the picker says so otherwise. The invited player
+only needs to be running the same game.
 
 ### Agent
 
@@ -89,8 +90,8 @@ ludex-lan-overlay --player "Player 2" --pane 1920,0,1920,1080
 - `--player`: the CouchPlay player name whose controller answers. It also selects the agent's control socket.
 - `--pane`: `X,Y,WIDTH,HEIGHT` of that player's pane. The overlay is placed in its top-left corner with a KWin
   script, so it needs KDE Plasma.
-- `--control-dir`: the agent's control directory for that player (default: `$XDG_RUNTIME_DIR/ludex-lan/<player>`,
-  or set `LUDEX_LAN_CONTROL_DIR`).
+- `--control-dir`: the agent's control directory for that player (default: `$XDG_RUNTIME_DIR/ludex-lan/<player>`;
+  `LUDEX_LAN_CONTROL_DIR` sets a base folder in which each player gets its own `<player>` folder).
 - `--couchplay`: command that runs CouchPlay. Default: `couchplay`, else `flatpak run --die-with-parent
   io.github.hikaps.couchplay`.
 
@@ -105,4 +106,4 @@ uv venv && uv pip install -e ".[test]" /path/to/ludex/packages/core
 ```
 
 The state machine (`flow.py`), the control-socket client (`control.py`), the agent and the gbe wire codec are tested
-without Qt or a game. The overlay needs `pip install "ludex-couchplay[overlay]"` (PySide6).
+without Qt or a game. The overlay needs PySide6: from a checkout, `pip install ".[overlay]"` (the agent alone, `pip install .`, needs no Qt).

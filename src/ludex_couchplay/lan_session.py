@@ -9,8 +9,10 @@ import argparse
 import asyncio
 import configparser
 import contextlib
+import re
 import signal
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from ludex_lan import identity
@@ -18,9 +20,33 @@ from ludex_lan.agent import Agent
 from ludex_lan.backends.gbe.peer import GbeBackend
 from ludex_lan.backends.gbe.settings import set_user, user_ini
 
-_FLATPAK = Path.home() / ".var/app/io.github.hikaps.couchplay"
-CONFIG_FILES = (_FLATPAK / "config/couchplayrc", Path.home() / ".config/couchplayrc")
-PROFILE_DIRS = (_FLATPAK / "data/hikaps/CouchPlay/profiles", Path.home() / ".local/share/hikaps/CouchPlay/profiles")
+FLATPAK_ID = "io.github.hikaps.couchplay"
+
+
+@dataclass(frozen=True)
+class Install:
+    """Where one CouchPlay installation keeps its settings, profiles and (by default) its players."""
+
+    config: Path  # couchplayrc
+    data: Path  # holds profiles/
+    players: Path  # the player storage used when couchplayrc sets no StorageDir
+
+    @property
+    def profiles(self) -> Path:
+        return self.data / "profiles"
+
+
+def install_for(couchplay: list[str], home: Path | None = None) -> Install:
+    """The installation a CouchPlay command starts: the Flatpak when it is run through ``flatpak``, else a native one."""
+    home = home or Path.home()
+    if Path(couchplay[0]).name == "flatpak":
+        app = home / ".var/app" / FLATPAK_ID
+        data = app / "data/hikaps/CouchPlay"
+        return Install(app / "config/couchplayrc", data, data / "players")
+    return Install(home / ".config/couchplayrc", home / ".local/share/hikaps/CouchPlay", home / ".local/share/couchplay/players")
+
+
+_ESCAPES = {"s": " ", "t": "\t", "n": "\n", "r": "\r", "\\": "\\"}
 
 
 def _ini(path: Path) -> configparser.ConfigParser | None:
@@ -34,43 +60,55 @@ def _ini(path: Path) -> configparser.ConfigParser | None:
 
 
 def _value(parser: configparser.ConfigParser, section: str, key: str) -> str:
-    value = parser.get(section, key, fallback="").strip()
-    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+    """A KConfig string: quotes are literal, and a backslash starts an escape."""
+    return re.sub(r"\\(.)", lambda m: _ESCAPES.get(m.group(1), m.group(0)), parser.get(section, key, fallback="").strip())
 
 
-def storage_dir() -> Path | None:
-    """CouchPlay's player storage folder (``[Players] StorageDir``)."""
-    for path in CONFIG_FILES:
-        parser = _ini(path)
-        if parser and (value := _value(parser, "Players", "StorageDir")):
-            return Path(value)
-    return None
+def storage_dir(install: Install) -> Path:
+    """CouchPlay's player storage folder: ``[Players] StorageDir``, else the installation's default."""
+    parser = _ini(install.config)
+    configured = _value(parser, "Players", "StorageDir") if parser else ""
+    return Path(configured) if configured.startswith("/") else install.players
 
 
-def profile_players(profile: str) -> list[str]:
+def profile_players(install: Install, profile: str) -> list[str]:
     """The players of a saved CouchPlay profile, in seat order."""
-    for directory in PROFILE_DIRS:
-        for path in sorted(directory.glob("*.conf")):
-            parser = _ini(path)
-            if not parser or _value(parser, "General", "name") != profile:
-                continue
-            seats = []
-            for section in parser.sections():
-                number = section.removeprefix("Instance")
-                if section.startswith("Instance") and number.isascii() and number.isdigit() and (player := _value(parser, section, "player")):
-                    seats.append((int(number), player))
-            return [player for _, player in sorted(seats)]
+    for path in sorted(install.profiles.glob("*.conf")):
+        parser = _ini(path)
+        if not parser or _value(parser, "General", "name") != profile:
+            continue
+        seats = []
+        for section in parser.sections():
+            number = section.removeprefix("Instance")
+            player = _value(parser, section, "player") or _value(parser, section, "username")  # older profiles
+            if section.startswith("Instance") and number.isascii() and number.isdigit() and player:
+                seats.append((int(number), player))
+        return [player for _, player in sorted(seats)]
     return []
 
 
 def seat_prefixes(storage: Path, player: str, app_id: str) -> list[Path]:
-    """The Wine prefixes of a game under a player's CouchPlay home."""
-    home = storage / player / "home"
+    """The Wine prefixes of a game that belong to one player: those under the player's CouchPlay home.
+
+    A prefix that resolves outside it (a link to the library shared with the host's Steam) is every player's, so
+    writing one identity there would give all seats the same one.
+    """
+    home = (storage / player / "home").resolve()
+    roots = (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".var/app/com.valvesoftware.Steam/.steam/steam")
     found = [
         *home.glob(f".couchplay/steam-libs/*/steamapps/compatdata/{app_id}/pfx"),
-        *home.glob(f".local/share/Steam/steamapps/compatdata/{app_id}/pfx"),
+        *(home / root / f"steamapps/compatdata/{app_id}/pfx" for root in roots),
     ]
-    return sorted(path for path in found if path.is_dir())
+    return sorted({path.resolve() for path in found if path.is_dir() and path.resolve().is_relative_to(home)})
+
+
+def couchplay_running() -> bool:
+    """Whether a CouchPlay is already open. A second one only forwards its request to it and exits at once."""
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        with contextlib.suppress(OSError):
+            if comm.read_text().strip() in ("couchplay", "couchplay-gamem"):  # comm is cut at 15 characters
+                return True
+    return False
 
 
 def _report(message: str) -> None:
@@ -86,7 +124,9 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
 
     agent.add_done_callback(stopped)
     try:
-        process = await asyncio.create_subprocess_exec(*couchplay)
+        # Its own process group, so a stop signal sent to ours reaches CouchPlay once, through us: a second signal
+        # makes CouchPlay quit without tearing its session down.
+        process = await asyncio.create_subprocess_exec(*couchplay, start_new_session=True)
         for number in (signal.SIGINT, signal.SIGTERM):
             asyncio.get_running_loop().add_signal_handler(number, process.terminate)
         return await process.wait()
@@ -107,14 +147,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--app-id takes digits")
     if not couchplay:
         parser.error("the CouchPlay command is missing")
-    players = profile_players(args.profile)
+    install = install_for(couchplay)
+    players = profile_players(install, args.profile)
     if not players:
         print(f"ludex-couchplay: CouchPlay profile '{args.profile}' not found or has no players", file=sys.stderr)
         return 2
-    storage = storage_dir()
-    if storage is None:
-        print("ludex-couchplay: CouchPlay has no player storage folder (set it in CouchPlay's settings)", file=sys.stderr)
+    if couchplay_running():
+        print("ludex-couchplay: CouchPlay is already open; close it first, or the LAN agent would stop as soon as it forwards the launch", file=sys.stderr)
         return 2
+    storage = storage_dir(install)
     ids = {player: str(identity.steam_id(player)) for player in players}
     for player in players:
         prefixes = seat_prefixes(storage, player, args.app_id)

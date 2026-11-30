@@ -24,7 +24,8 @@ def steam_id(player: str) -> int:
 
 
 def control_dir(player: str) -> Path:
+    """Where a player's control socket lives. ``LUDEX_LAN_CONTROL_DIR`` is a base: each player gets a folder in it."""
     override = os.environ.get("LUDEX_LAN_CONTROL_DIR")
     if override:
-        return Path(override)
+        return Path(override) / player
     return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "ludex-lan" / player

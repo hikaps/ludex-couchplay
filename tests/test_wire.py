@@ -61,3 +61,21 @@ def test_a_friend_record_survives_the_round_trip():
     message = wire.decode(wire.friend(8, record))
     assert (message.source_id, message.dest_id, message.kind) == (7, 8, "friend")
     assert message.friend == record
+
+
+@pytest.mark.parametrize("bad", [-1, 1 << 64])
+def test_a_varint_outside_unsigned_64_bits_is_refused_instead_of_looping(bad):
+    with pytest.raises(ValueError):
+        varint(bad)
+
+
+def test_an_invite_with_an_id_that_does_not_fit_is_not_delivered():
+    from ludex_lan.backends import Presence
+    from ludex_lan.backends.gbe.peer import GbeBackend
+
+    backend = GbeBackend()
+    backend._udp = object()  # never reached: the ids are rejected before anything is sent
+    backend._peers[5] = object()
+    to = Presence(id="5", name="x", game="1", session="lobby:1", address="127.0.0.1")
+    assert backend.deliver(to, "-1", "lobby:7") is False
+    assert backend.deliver(to, "1", f"lobby:{1 << 64}") is False

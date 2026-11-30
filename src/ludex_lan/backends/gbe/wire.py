@@ -14,6 +14,8 @@ _KINDS = {_ANNOUNCE: "announce", _LOW_LEVEL: "low_level", _FRIEND: "friend", _FR
 
 
 def varint(n: int) -> bytes:
+    if not 0 <= n < 1 << 64:
+        raise ValueError(f"{n} does not fit an unsigned 64-bit varint")
     out = bytearray()
     while True:
         byte = n & 0x7F

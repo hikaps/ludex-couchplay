@@ -20,3 +20,8 @@ def test_a_player_without_an_id_gets_the_derived_one():
 def test_a_nameless_player_or_a_non_numeric_id_is_refused(value):
     with pytest.raises(argparse.ArgumentTypeError):
         parse_player(value)
+
+
+def test_the_control_dir_override_is_a_base_with_one_folder_per_player(monkeypatch, tmp_path):
+    monkeypatch.setenv("LUDEX_LAN_CONTROL_DIR", str(tmp_path))
+    assert identity.control_dir("a") == tmp_path / "a" != identity.control_dir("b")

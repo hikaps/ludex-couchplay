@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from pathlib import Path
 
 import pytest
 
 from ludex_couchplay import lan_session
+from ludex_couchplay.lan_session import Install
 from ludex_lan import identity
 from ludex_lan.backends.gbe.settings import set_user, user_ini
 
@@ -20,6 +22,15 @@ def test_set_user_replaces_the_identity_and_keeps_everything_else(tmp_path):
     assert {"# c", "language=english", "[other]", "account_name=keep"} <= set(lines)
 
 
+def test_set_user_replaces_an_identity_written_in_other_case_because_gbe_ignores_case(tmp_path):
+    path = tmp_path / "configs.user.ini"
+    path.write_text("[USER::General]\nAccount_SteamID = 1\nAccount_Name=old\n")
+    set_user(path, "couch2", 42)
+    assert path.read_text().lower().count("account_steamid") == 1
+    assert "account_steamid=42" in path.read_text() and "old" not in path.read_text()
+    assert list(tmp_path.iterdir()) == [path]  # no temporary file is left behind
+
+
 def test_set_user_creates_the_file_and_rejects_names_that_break_the_format(tmp_path):
     path = user_ini(tmp_path / "pfx")
     set_user(path, "couch5", 7)
@@ -29,39 +40,85 @@ def test_set_user_creates_the_file_and_rejects_names_that_break_the_format(tmp_p
 
 
 @pytest.fixture
-def couchplay(tmp_path, monkeypatch):
-    config, profiles, storage = tmp_path / "couchplayrc", tmp_path / "profiles", tmp_path / "storage"
-    profiles.mkdir()
-    config.write_text(f"[Players]\nStorageDir={storage}\n")
-    (profiles / "steam.conf").write_text("[General]\nname=steam\n[Instance1]\nplayer=couch5\n[Instance0]\nplayer=couch2\n")
-    (profiles / "steam.conf.bak").write_text("[General]\nname=steam\n[Instance0]\nplayer=old\n")
-    monkeypatch.setattr(lan_session, "CONFIG_FILES", (tmp_path / "missing", config))
-    monkeypatch.setattr(lan_session, "PROFILE_DIRS", (profiles,))
-    return storage
+def install(tmp_path):
+    found = Install(tmp_path / "couchplayrc", tmp_path / "data", tmp_path / "data/players")
+    found.profiles.mkdir(parents=True)
+    (found.profiles / "steam.conf").write_text("[General]\nname=steam\n[Instance1]\nplayer=couch5\n[Instance0]\nplayer=couch2\n")
+    (found.profiles / "steam.conf.bak").write_text("[General]\nname=steam\n[Instance0]\nplayer=old\n")
+    return found
 
 
-def test_a_profiles_players_come_in_seat_order_and_an_unknown_profile_has_none(couchplay):
-    assert lan_session.profile_players("steam") == ["couch2", "couch5"]
-    assert lan_session.profile_players("nope") == []
-    assert lan_session.storage_dir() == couchplay
+def test_a_profiles_players_come_in_seat_order_and_an_unknown_profile_has_none(install):
+    assert lan_session.profile_players(install, "steam") == ["couch2", "couch5"]
+    assert lan_session.profile_players(install, "nope") == []
 
 
-def test_seat_prefixes_are_those_of_the_game(couchplay):
-    pfx = couchplay / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/49520/pfx"
-    pfx.mkdir(parents=True)
-    (couchplay / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/7/pfx").mkdir(parents=True)
-    assert lan_session.seat_prefixes(couchplay, "couch2", "49520") == [pfx]
+def test_an_older_profile_names_its_seats_with_username(install):
+    (install.profiles / "old.conf").write_text("[General]\nname=old\n[Instance0]\nusername=couch9\n")
+    assert lan_session.profile_players(install, "old") == ["couch9"]
 
 
-def test_main_writes_each_seats_identity_and_returns_the_sessions_exit_code(couchplay, monkeypatch):
-    pfx = couchplay / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/49520/pfx"
-    pfx.mkdir(parents=True)
+def test_storage_is_the_configured_folder_else_the_installations_default(install, tmp_path):
+    assert lan_session.storage_dir(install) == install.players
+    install.config.write_text("[Players]\nStorageDir=/mnt/a\\sb\n")
+    assert lan_session.storage_dir(install) == Path("/mnt/a b")
+
+
+def test_the_installation_follows_the_command_that_starts_couchplay(tmp_path):
+    flatpak = lan_session.install_for(["/usr/bin/flatpak", "run", lan_session.FLATPAK_ID], tmp_path)
+    native = lan_session.install_for(["/usr/bin/couchplay-gamemode"], tmp_path)
+    assert flatpak.config == tmp_path / ".var/app/io.github.hikaps.couchplay/config/couchplayrc"
+    assert native.config == tmp_path / ".config/couchplayrc" and native.players == tmp_path / ".local/share/couchplay/players"
+
+
+def test_seat_prefixes_are_those_of_the_game_under_any_steam_root(tmp_path):
+    shared = tmp_path / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/49520/pfx"
+    other = tmp_path / "couch2/home/.steam/steam/steamapps/compatdata/49520/pfx"
+    for path in (shared, other, tmp_path / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/7/pfx"):
+        path.mkdir(parents=True)
+    assert lan_session.seat_prefixes(tmp_path, "couch2", "49520") == sorted([shared.resolve(), other.resolve()])
+
+
+def test_a_prefix_shared_with_the_host_is_not_a_seats_and_gets_no_identity(tmp_path):
+    shared = tmp_path / "shared/compatdata/49520/pfx"
+    shared.mkdir(parents=True)
+    library = tmp_path / "couch2/home/.couchplay/steam-libs/0/steamapps"
+    library.mkdir(parents=True)
+    (library / "compatdata").symlink_to(shared.parents[1])
+    assert lan_session.seat_prefixes(tmp_path, "couch2", "49520") == []
+
+
+@pytest.fixture
+def session(install, tmp_path, monkeypatch):
+    monkeypatch.setattr(lan_session, "install_for", lambda command: install)
+    monkeypatch.setattr(lan_session, "couchplay_running", lambda: False)
 
     async def idle(self):
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(lan_session.Agent, "serve", idle)
+    pfx = install.players / "couch2/home/.couchplay/steam-libs/1/steamapps/compatdata/49520/pfx"
+    pfx.mkdir(parents=True)
+    return pfx
+
+
+def test_main_writes_each_seats_identity_and_returns_the_sessions_exit_code(session):
     argv = ["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "raise SystemExit(3)"]
     assert lan_session.main(argv) == 3
-    assert f"account_steamid={identity.steam_id('couch2')}" in user_ini(pfx).read_text().splitlines()
+    assert f"account_steamid={identity.steam_id('couch2')}" in user_ini(session).read_text().splitlines()
     assert lan_session.main(["--profile", "nope", "--app-id", "1", "--", "true"]) == 2
+
+
+def test_main_does_not_start_while_couchplay_is_open_because_it_would_only_forward_the_launch(session, monkeypatch):
+    monkeypatch.setattr(lan_session, "couchplay_running", lambda: True)
+    assert lan_session.main(["--profile", "steam", "--app-id", "49520", "--", "true"]) == 2
+    assert not user_ini(session).exists()
+
+
+def test_the_session_survives_an_agent_that_cannot_start(session, monkeypatch):
+    async def broken(self):
+        raise OSError("no free gbe port")
+
+    monkeypatch.setattr(lan_session.Agent, "serve", broken)
+    argv = ["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "raise SystemExit(4)"]
+    assert lan_session.main(argv) == 4

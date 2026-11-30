@@ -72,19 +72,23 @@ class GbeBackend:
         return found
 
     def deliver(self, to: Presence, inviter_id: str, session: str) -> bool:
-        peer = self._peers.get(int(to.id))
         kind, _, value = session.partition(":")
-        if peer is None or self._udp is None or not value:
+        try:
+            peer = self._peers.get(int(to.id))
+            if peer is None or self._udp is None or not value:
+                return False
+            if kind == "lobby" and value.isdigit():
+                payload = wire.lobby_invite(int(inviter_id), int(to.id), int(value))
+            elif kind == "connect":
+                payload = wire.game_invite(int(inviter_id), int(to.id), value)
+            else:
+                return False
+            inviter = self._friends.get(int(inviter_id))
+            friend = wire.friend(int(to.id), inviter) if inviter else None
+        except ValueError:  # an id that is not an unsigned 64-bit number
             return False
-        if kind == "lobby" and value.isdigit():
-            payload = wire.lobby_invite(int(inviter_id), int(to.id), int(value))
-        elif kind == "connect":
-            payload = wire.game_invite(int(inviter_id), int(to.id), value)
-        else:
-            return False
-        inviter = self._friends.get(int(inviter_id))
-        if inviter:
-            self._udp.sendto(wire.friend(int(to.id), inviter), peer.udp)
+        if friend:
+            self._udp.sendto(friend, peer.udp)
         self._udp.sendto(payload, peer.udp)
         return True
 
@@ -119,7 +123,7 @@ class GbeBackend:
             except OSError:
                 udp.close()
                 tcp.close()
-        raise SystemExit("no free gbe port in 47584-47593")
+        raise OSError("no free gbe port in 47584-47593")
 
     async def _announce_loop(self) -> None:
         ping = wire.announce(self.agent_id, True, self._tcp_port, wire.LOBBY_CONNECT_APPID)

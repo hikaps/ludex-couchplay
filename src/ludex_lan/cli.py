@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import signal
+import sys
 
 from . import identity
 from .agent import Agent
@@ -41,7 +42,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     ids = dict(args.player)
-    asyncio.run(_serve(Agent(BACKENDS[args.backend](), list(ids), ids.__getitem__)))
+    try:
+        asyncio.run(_serve(Agent(BACKENDS[args.backend](), list(ids), ids.__getitem__)))
+    except OSError as error:
+        print(f"ludex-lan: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
