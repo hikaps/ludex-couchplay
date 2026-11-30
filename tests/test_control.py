@@ -13,32 +13,53 @@ from ludex_lan import control
 from ludex_lan.control import ControlError, Invite, Peer, Roster
 
 
+_hosts: list[tuple[socket.socket, threading.Thread, threading.Event]] = []
+
+
 @pytest.fixture
 def directory():
     path = Path(tempfile.mkdtemp(prefix="ll-", dir="/tmp"))  # tmp_path can exceed the unix socket path limit
     yield path
+    for server, thread, stop in _hosts:
+        stop.set()
+        server.close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+    _hosts.clear()
     shutil.rmtree(path, ignore_errors=True)
 
 
-def serve(directory: Path, name: str, replies: dict[str, str]) -> list[str]:
-    """A host that answers each request line from ``replies`` and records what it was asked."""
+def serve(directory: Path, name: str, replies: dict[str, str | bytes]) -> list[str]:
+    """A host that answers each request line from ``replies`` and records what it was asked.
+
+    Bytes replies are sent as they are; str replies get a newline. The fixture closes it and joins its thread."""
     asked: list[str] = []
     server = socket.socket(socket.AF_UNIX)
     server.bind(str(directory / name))
     server.listen()
+    server.settimeout(0.02)
+    stop = threading.Event()
 
     def run() -> None:
-        while True:
+        while not stop.is_set():
             try:
                 conn, _ = server.accept()
+            except TimeoutError:
+                continue
             except OSError:
                 return
             with conn:
                 line = conn.makefile().readline().strip()
                 asked.append(line)
-                conn.sendall(replies.get(line, "0").encode() + b"\n")
+                reply = replies.get(line, "0")
+                try:
+                    conn.sendall(reply if isinstance(reply, bytes) else reply.encode() + b"\n")
+                except OSError:
+                    pass  # the client gave up on an oversized reply
 
-    threading.Thread(target=run, daemon=True).start()
+    thread = threading.Thread(target=run)
+    thread.start()
+    _hosts.append((server, thread, stop))
     return asked
 
 
@@ -115,4 +136,49 @@ def test_invite_sends_the_peer_id_and_reports_whether_it_was_queued(directory):
 def test_a_malformed_peer_id_is_never_sent(directory):
     asked = serve(directory, "run-1.sock", {})
     assert control.invite(directory, Peer("a b", "Bad")) is False
+    assert asked == []
+
+
+def test_a_reply_without_its_newline_is_an_error_for_a_state_changing_request(directory):
+    serve(directory, "run-1.sock", {"accept 7": b"1"})
+    with pytest.raises(ControlError):
+        control.answer(directory, Invite("7", "Bob"), True)
+
+
+def test_a_read_only_request_falls_back_to_an_older_healthy_host(directory):
+    serve(directory, "run-1.sock", {"invites": '[{"id":"7","name":"Bob"}]'})
+    os.utime(directory / "run-1.sock", (1, 1))
+    serve(directory, "run-2.sock", {"invites": b'[{"id":"9"'})  # newest, closes mid-reply
+    assert control.invites(directory) == [Invite("7", "Bob")]
+
+
+def test_a_non_utf8_reply_is_a_control_error(directory):
+    serve(directory, "run-1.sock", {"invites": b"\xff\xfe\n"})
+    with pytest.raises(ControlError):
+        control.invites(directory)
+
+
+def test_an_oversized_reply_is_refused(directory):
+    serve(directory, "run-1.sock", {"invites": b"x" * (control.MAX_REPLY + 5000)})
+    with pytest.raises(ControlError):
+        control.invites(directory)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"can_invite":"yes","peers":[]}',
+        '{"can_invite":true,"peers":[{"id":"a","name":"S","with_me":1,"this_pc":false}]}',
+        '{"can_invite":true,"peers":[{"id":"a","name":"S","with_me":false,"this_pc":"no"}]}',
+    ],
+)
+def test_roster_flags_must_be_json_booleans(directory, reply):
+    serve(directory, "run-1.sock", {"peers": reply})
+    with pytest.raises(ControlError):
+        control.peers(directory)
+
+
+def test_an_unsafe_invite_id_is_never_sent(directory):
+    asked = serve(directory, "run-1.sock", {})
+    assert control.answer(directory, Invite("7\ninvite 1", "Bob"), True) is False
     assert asked == []

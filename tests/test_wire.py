@@ -79,3 +79,11 @@ def test_an_invite_with_an_id_that_does_not_fit_is_not_delivered():
     to = Presence(id="5", name="x", game="1", session="lobby:1", address="127.0.0.1")
     assert backend.deliver(to, "-1", "lobby:7") is False
     assert backend.deliver(to, "1", f"lobby:{1 << 64}") is False
+
+
+def test_a_64_bit_varint_round_trips_and_an_overflowing_one_is_malformed():
+    assert wire._read_varint(varint((1 << 64) - 1), 0) == ((1 << 64) - 1, 10)
+    with pytest.raises(ValueError):
+        wire._read_varint(b"\xff" * 9 + b"\x02", 0)
+    with pytest.raises(ValueError):
+        wire.decode(b"\x08" + b"\xff" * 9 + b"\x7f")

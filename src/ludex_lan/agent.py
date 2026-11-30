@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat
 import time
 import uuid
 from collections.abc import Callable
@@ -36,6 +37,23 @@ class PendingInvite:
     at: float
 
 
+def private_dir(path: Path) -> None:
+    """Create ``path`` 0700 for this user, or raise OSError if it already exists as someone else's or open to others."""
+    missing = []
+    for parent in (path, *path.parents):
+        if parent.exists():
+            break
+        missing.append(parent)
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    for directory in (path, path.parent):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise OSError(f"{directory} is not a directory owned by you")
+    if path.lstat().st_mode & 0o077:
+        raise OSError(f"{path} is accessible by other users")
+
+
 class Agent:
     def __init__(self, backend: Backend, players: list[str], player_id: Callable[[str], str]) -> None:
         self._backend = backend
@@ -43,6 +61,7 @@ class Agent:
         self._player_id = player_id
         self._ids = {player_id(player) for player in players}
         self._pending: dict[str, PendingInvite] = {}
+        self._serial = 0
 
     def _me(self, player: str) -> Presence | None:
         mine = self._player_id(player)
@@ -94,12 +113,16 @@ class Agent:
                 waiting = sorted((i for i in self._pending.values() if i.to_id == me), key=lambda i: i.at)
                 return json.dumps([{"id": i.id, "name": i.from_name} for i in waiting])
             case "accept":
+                self._prune()
                 invite = self._pending.get(argument)
                 if invite is None or invite.to_id != me or mine is None:
                     return "0"
                 del self._pending[argument]
+                if invite.game != mine.game:
+                    return "0"
                 return "1" if self._backend.deliver(mine, invite.from_id, invite.session) else "0"
             case "decline":
+                self._prune()
                 invite = self._pending.get(argument)
                 if invite is None or invite.to_id != me:
                     return "0"
@@ -110,9 +133,13 @@ class Agent:
     def receive(self, message: dict) -> str:
         if not all(isinstance(message.get(key), str) for key in FIELDS) or message["to_id"] not in self._ids:
             return "0"
+        self._prune()
         for key in [k for k, i in self._pending.items() if (i.from_id, i.to_id) == (message["from_id"], message["to_id"])]:
             del self._pending[key]
-        self._pending[message["id"]] = PendingInvite(**{key: message[key] for key in FIELDS}, at=time.monotonic())
+        self._serial += 1
+        local = f"i{self._serial}"  # the sender's id never reaches the line-based control protocol
+        fields = {key: message[key] for key in FIELDS}
+        self._pending[local] = PendingInvite(**{**fields, "id": local}, at=time.monotonic())
         return "1"
 
     @staticmethod
@@ -163,7 +190,7 @@ class Agent:
         try:
             for player in self._players:
                 directory = identity.control_dir(player)
-                directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                private_dir(directory)
                 path = directory / f"run-{os.getpid()}.sock"
                 path.unlink(missing_ok=True)
                 servers.append(await asyncio.start_unix_server(lambda r, w, p=player: self._control(p, r, w), path=str(path)))

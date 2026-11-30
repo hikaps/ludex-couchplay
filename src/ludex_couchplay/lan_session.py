@@ -9,11 +9,14 @@ import argparse
 import asyncio
 import configparser
 import contextlib
+import fcntl
 import filecmp
 import os
 import re
 import signal
 import sys
+import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +26,7 @@ from ludex_lan.backends.gbe.peer import GbeBackend
 from ludex_lan.backends.gbe.settings import set_user, user_ini
 
 FLATPAK_ID = "io.github.hikaps.couchplay"
+COUCHPLAY_COMMS = ("couchplay", "couchplay-gamem")  # /proc comm is cut at 15 characters
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,11 @@ class Install:
         return self.data / "profiles"
 
 
+def _xdg(variable: str, default: Path) -> Path:
+    value = os.environ.get(variable, "")
+    return Path(value) if value.startswith("/") else default
+
+
 def install_for(couchplay: list[str], home: Path | None = None) -> Install:
     """The installation a CouchPlay command starts: the Flatpak when it is run through ``flatpak``, else a native one."""
     home = home or Path.home()
@@ -45,17 +54,22 @@ def install_for(couchplay: list[str], home: Path | None = None) -> Install:
         app = home / ".var/app" / FLATPAK_ID
         data = app / "data/hikaps/CouchPlay"
         return Install(app / "config/couchplayrc", data, data / "players")
-    return Install(home / ".config/couchplayrc", home / ".local/share/hikaps/CouchPlay", home / ".local/share/couchplay/players")
+    return Install(
+        _xdg("XDG_CONFIG_HOME", home / ".config") / "couchplayrc",
+        _xdg("XDG_DATA_HOME", home / ".local/share") / "hikaps/CouchPlay",
+        home / ".local/share/couchplay/players",  # CouchPlay's fixed native default
+    )
 
 
 _ESCAPES = {"s": " ", "t": "\t", "n": "\n", "r": "\r", "\\": "\\"}
+_MODIFIER = re.compile(r"\[\$[a-z]+\](?=\s*(?:=|$))", re.IGNORECASE | re.MULTILINE)  # KConfig's [$i] on a group or key
 
 
 def _ini(path: Path) -> configparser.ConfigParser | None:
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.optionxform = str  # type: ignore[assignment,method-assign]  # Qt keys are case-sensitive
     try:
-        parser.read_string(path.read_text(encoding="utf-8"))
+        parser.read_string(_MODIFIER.sub("", path.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, configparser.Error):
         return None
     return parser
@@ -73,19 +87,25 @@ def storage_dir(install: Install) -> Path:
     return Path(configured) if configured.startswith("/") else install.players
 
 
+def _safe_name(player: str) -> bool:
+    return player not in ("", ".", "..") and "/" not in player and "\0" not in player
+
+
 def profile_players(install: Install, profile: str) -> list[str]:
-    """The players of a saved CouchPlay profile, in seat order."""
-    for path in sorted(install.profiles.glob("*.conf")):
+    """The players of a saved CouchPlay profile, in seat order.
+
+    CouchPlay opens ``<profile>.conf`` and reads the ``instanceCount`` (default 2) seats ``Instance0``...; a profile
+    whose file name differs from its name is found by its ``[General] name``.
+    """
+    named = install.profiles / f"{profile}.conf" if _safe_name(profile) else None
+    for path in [*([named] if named else []), *sorted(install.profiles.glob("*.conf"))]:
         parser = _ini(path)
-        if not parser or _value(parser, "General", "name") != profile:
+        if not parser or (path != named and _value(parser, "General", "name") != profile):
             continue
-        seats = []
-        for section in parser.sections():
-            number = section.removeprefix("Instance")
-            player = _value(parser, section, "player") or _value(parser, section, "username")  # older profiles
-            if section.startswith("Instance") and number.isascii() and number.isdigit() and player:
-                seats.append((int(number), player))
-        return [player for _, player in sorted(seats)]
+        count = _value(parser, "General", "instanceCount")
+        seats = range(int(count) if count.isascii() and count.isdigit() else 2)
+        players = [_value(parser, f"Instance{n}", "player") or _value(parser, f"Instance{n}", "username") for n in seats]  # username: older profiles
+        return [player for player in players if _safe_name(player)]
     return []
 
 
@@ -104,13 +124,56 @@ def seat_prefixes(storage: Path, player: str, app_id: str) -> list[Path]:
     return sorted({path.resolve() for path in found if path.is_dir() and path.resolve().is_relative_to(home)})
 
 
+def _processes() -> Iterator[tuple[int, int, str, int]]:
+    """``(pid, parent pid, comm, owner uid)`` of every process."""
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            text = stat.read_text()
+            comm = text[text.index("(") + 1 : text.rindex(")")]
+            yield int(stat.parent.name), int(text[text.rindex(")") + 2 :].split()[1]), comm, stat.stat().st_uid
+
+
 def couchplay_running() -> bool:
-    """Whether a CouchPlay is already open. A second one only forwards its request to it and exits at once."""
-    for comm in Path("/proc").glob("[0-9]*/comm"):
-        with contextlib.suppress(OSError):
-            if comm.read_text().strip() in ("couchplay", "couchplay-gamem"):  # comm is cut at 15 characters
-                return True
-    return False
+    """Whether this user already has a CouchPlay open. A second one only forwards its request to it and exits at once."""
+    return any(comm in COUCHPLAY_COMMS and uid == os.getuid() for _, _, comm, uid in _processes())
+
+
+def _descendants(pid: int) -> list[int]:
+    children: dict[int, list[int]] = {}
+    for child, parent, _, _ in _processes():
+        children.setdefault(parent, []).append(child)
+    found, queue = [], [pid]
+    while queue:
+        for child in children.get(queue.pop(), []):
+            found.append(child)
+            queue.append(child)
+    return found
+
+
+def stop_couchplay(launcher: asyncio.subprocess.Process) -> None:
+    """Ask CouchPlay itself to end. Its launcher (``bwrap`` under Flatpak, a shell script in Game Mode) would
+    not pass a signal on, and ending only the launcher leaves the session running."""
+    comms = {pid for pid, _, comm, _ in _processes() if comm in COUCHPLAY_COMMS}
+    targets = [pid for pid in _descendants(launcher.pid) if pid in comms]
+    for pid in targets:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+    if not targets:
+        with contextlib.suppress(ProcessLookupError):
+            launcher.terminate()
+
+
+@contextlib.contextmanager
+def launch_lock() -> Iterator[bool]:
+    """One LAN launch at a time per user: two could both see no CouchPlay, and the loser would end the agent."""
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"ludex-couchplay-lan-{os.getuid()}.lock"
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+        else:
+            yield True
 
 
 def gbe_patched(app_id: str, home: Path | None = None) -> bool | None:
@@ -119,12 +182,13 @@ def gbe_patched(app_id: str, home: Path | None = None) -> bool | None:
     A DLL that equals its ``.bak`` was restored, so it counts as unpatched. None: the install was not found.
     """
     home = home or Path.home()
-    roots = (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+    roots = (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".var/app/com.valvesoftware.Steam/data/Steam")
     libraries = [home / root for root in roots]
     for root in list(libraries):
-        with contextlib.suppress(OSError):
-            text = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
-            libraries += [Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s+"([^"]+)"', text)]
+        for vdf in ("steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"):
+            with contextlib.suppress(OSError):
+                text = (root / vdf).read_text(encoding="utf-8", errors="replace")
+                libraries += [Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s+"([^"]+)"', text)]
     for library in libraries:
         try:
             manifest = (library / f"steamapps/appmanifest_{app_id}.acf").read_text(encoding="utf-8", errors="replace")
@@ -158,11 +222,10 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
 
     agent.add_done_callback(stopped)
     try:
-        # Its own process group, so a stop signal sent to ours reaches CouchPlay once, through us: a second signal
-        # makes CouchPlay quit without tearing its session down.
+        # Its own process group, so a stop signal sent to ours does not also reach it directly.
         process = await asyncio.create_subprocess_exec(*couchplay, start_new_session=True)
         for number in (signal.SIGINT, signal.SIGTERM):
-            asyncio.get_running_loop().add_signal_handler(number, process.terminate)
+            asyncio.get_running_loop().add_signal_handler(number, stop_couchplay, process)
         return await process.wait()
     finally:
         agent.cancel()
@@ -186,25 +249,33 @@ def main(argv: list[str] | None = None) -> int:
     if not players:
         print(f"ludex-couchplay: CouchPlay profile '{args.profile}' not found or has no players", file=sys.stderr)
         return 2
-    if couchplay_running():
-        print("ludex-couchplay: CouchPlay is already open; close it first, or the LAN agent would stop as soon as it forwards the launch", file=sys.stderr)
-        return 2
-    storage = storage_dir(install)
-    ids = {player: str(identity.steam_id(player)) for player in players}
-    for player in players:
-        prefixes = seat_prefixes(storage, player, args.app_id)
-        if not prefixes:
-            _report(f'{player}: no Wine prefix for app {args.app_id} yet; start the game once with "Play split-screen", then use LAN invites again')
-        for prefix in prefixes:
-            try:
-                set_user(user_ini(prefix), player, int(ids[player]))
-            except (OSError, ValueError) as error:
-                _report(f"{player}: could not write the gbe identity: {error}")
-            else:
-                _report(f"{player}: gbe id {ids[player]} -> {user_ini(prefix)}")
-    patched = gbe_patched(args.app_id)
-    if patched is None:
-        _report(f"warning: could not find the install of app {args.app_id}, so whether it runs gbe_fork is unknown")
-    elif not patched:
-        _report(f"warning: app {args.app_id} does not run gbe_fork, so LAN invites will find no players. Patch it first: ludex patches patch --directory <game folder> gbe_fork --app-id {args.app_id}")
-    return asyncio.run(_session(players, ids, couchplay))
+    with launch_lock() as free:
+        if not free:
+            print("ludex-couchplay: another LAN launch is in progress", file=sys.stderr)
+            return 2
+        if couchplay_running():
+            print("ludex-couchplay: CouchPlay is already open; close it first, or the LAN agent would stop as soon as it forwards the launch", file=sys.stderr)
+            return 2
+        storage = storage_dir(install)
+        ids = {player: str(identity.steam_id(player)) for player in players}
+        for player in players:
+            prefixes = seat_prefixes(storage, player, args.app_id)
+            if not prefixes:
+                _report(f'{player}: no Wine prefix for app {args.app_id} yet; start the game once with "Play split-screen", then use LAN invites again')
+            for prefix in prefixes:
+                ini = user_ini(prefix)
+                if not ini.parent.resolve().is_relative_to(prefix):
+                    _report(f"{player}: skipped {ini}: it leaves the player's prefix")
+                    continue
+                try:
+                    set_user(ini, player, int(ids[player]))
+                except (OSError, ValueError) as error:
+                    _report(f"{player}: could not write the gbe identity: {error}")
+                else:
+                    _report(f"{player}: gbe id {ids[player]} -> {ini}")
+        patched = gbe_patched(args.app_id)
+        if patched is None:
+            _report(f"warning: could not find the install of app {args.app_id}, so whether it runs gbe_fork is unknown")
+        elif not patched:
+            _report(f"warning: app {args.app_id} does not run gbe_fork, so LAN invites will find no players. Patch it first: ludex patches patch --directory <game folder> gbe_fork --app-id {args.app_id}")
+        return asyncio.run(_session(players, ids, couchplay))

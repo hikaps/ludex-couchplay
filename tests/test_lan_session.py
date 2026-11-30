@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -92,6 +93,8 @@ def test_a_prefix_shared_with_the_host_is_not_a_seats_and_gets_no_identity(tmp_p
 def session(install, tmp_path, monkeypatch):
     monkeypatch.setattr(lan_session, "install_for", lambda command: install)
     monkeypatch.setattr(lan_session, "couchplay_running", lambda: False)
+    monkeypatch.setattr(lan_session, "gbe_patched", lambda app_id: True)  # never scan the real Steam libraries
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
 
     async def idle(self):
         await asyncio.sleep(3600)
@@ -159,3 +162,73 @@ def test_main_warns_but_still_starts_when_the_game_is_not_patched(session, monke
     argv = ["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "raise SystemExit(5)"]
     assert lan_session.main(argv) == 5
     assert "does not run gbe_fork" in capsys.readouterr().out
+
+
+def test_only_the_seats_up_to_instance_count_are_players_and_unsafe_names_are_dropped(install):
+    (install.profiles / "two.conf").write_text("[General]\ninstanceCount=2\n[Instance0]\nplayer=a\n[Instance1]\nplayer=b\n[Instance2]\nplayer=stale\n")
+    (install.profiles / "bad.conf").write_text("[General]\ninstanceCount=3\n[Instance0]\nplayer=..\n[Instance1]\nplayer=a/b\n[Instance2]\nplayer=ok\n")
+    assert lan_session.profile_players(install, "two") == ["a", "b"]
+    assert lan_session.profile_players(install, "bad") == ["ok"]
+
+
+def test_a_profile_is_opened_by_its_file_name_before_its_embedded_name(install):
+    (install.profiles / "file.conf").write_text("[General]\nname=Other\n[Instance0]\nplayer=x\n")
+    assert lan_session.profile_players(install, "file") == ["x"]
+    assert lan_session.profile_players(install, "Other") == ["x"]
+
+
+def test_a_locked_kconfig_group_or_key_still_reads(install):
+    install.config.write_text("[Players][$i]\nStorageDir[$i]=/mnt/locked\n")
+    assert lan_session.storage_dir(install) == Path("/mnt/locked")
+
+
+def test_native_paths_follow_absolute_xdg_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative")  # ignored: not absolute
+    found = lan_session.install_for(["couchplay"], tmp_path)
+    assert found.profiles == tmp_path / "data/hikaps/CouchPlay/profiles"
+    assert found.config == tmp_path / ".config/couchplayrc"
+
+
+def test_a_second_launch_is_refused_while_another_holds_the_lock(session):
+    with lan_session.launch_lock() as first, lan_session.launch_lock() as second:
+        assert (first, second) == (True, False)
+    with lan_session.launch_lock() as again:
+        assert again is True
+
+
+def test_an_identity_file_that_leaves_the_prefix_is_not_written(session, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (session / "drive_c/users/steamuser/AppData").mkdir(parents=True)
+    (session / "drive_c/users/steamuser/AppData/Roaming").symlink_to(outside)
+    assert lan_session.main(["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "pass"]) == 0
+    assert list(outside.rglob("*")) == []
+
+
+def test_set_user_replaces_identities_under_headers_gbe_also_reads(tmp_path):
+    path = tmp_path / "configs.user.ini"
+    path.write_text("[user::general]\naccount_steamid=1\n[ User::General ] ; again\nACCOUNT_NAME=old\naccount_steamid=2\n")
+    set_user(path, "couch2", 42)
+    text = path.read_text()
+    assert text.lower().count("account_steamid") == 1 and "old" not in text and "account_steamid=42" in text
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
+def test_descendants_find_grandchildren_through_a_launcher():
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); time.sleep(30)"])
+    try:
+        import time
+
+        for _ in range(100):
+            found = lan_session._descendants(child.pid)
+            if found:
+                break
+            time.sleep(0.05)
+        assert len(found) == 1 and found[0] != child.pid
+    finally:
+        for pid in [*lan_session._descendants(child.pid), child.pid]:
+            os.kill(pid, 9)
+        child.wait()

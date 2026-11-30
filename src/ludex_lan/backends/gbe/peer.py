@@ -23,6 +23,10 @@ ANNOUNCE_S = 5.0
 HEARTBEAT_S = 10.0
 EXPIRE_S = 20.0
 MAX_FRAME = 1 << 20
+MAX_FRIENDS = 256
+MAX_INBOUND = 64
+FRAME_TIMEOUT_S = 60.0
+MAX_DATAGRAM = 16384
 
 
 @dataclass
@@ -44,6 +48,8 @@ class GbeBackend:
         self._udp: asyncio.DatagramTransport | None = None
         self._tcp_port = 0
         self._tasks: set[asyncio.Task] = set()
+        self._dialing: set[tuple[str, int]] = set()
+        self._inbound: set[asyncio.StreamWriter] = set()
 
     # --- state
 
@@ -77,18 +83,24 @@ class GbeBackend:
             peer = self._peers.get(int(to.id))
             if peer is None or self._udp is None or not value:
                 return False
+            inviter_int = int(inviter_id)
             if kind == "lobby" and value.isdigit():
-                payload = wire.lobby_invite(int(inviter_id), int(to.id), int(value))
+                payload = wire.lobby_invite(inviter_int, int(to.id), int(value))
+                if int(value) == 0:
+                    return False
             elif kind == "connect":
-                payload = wire.game_invite(int(inviter_id), int(to.id), value)
+                payload = wire.game_invite(inviter_int, int(to.id), value)
             else:
                 return False
-            inviter = self._friends.get(int(inviter_id))
-            friend = wire.friend(int(to.id), inviter) if inviter else None
+            inviter = self._friends.get(inviter_int)
+            if inviter_int == 0 or inviter is None:  # gbe drops an invite from a Friend it has not seen
+                return False
+            friend = wire.friend(int(to.id), inviter)
         except ValueError:  # an id that is not an unsigned 64-bit number
             return False
-        if friend:
-            self._udp.sendto(friend, peer.udp)
+        if len(friend) > MAX_DATAGRAM or len(payload) > MAX_DATAGRAM:
+            return False
+        self._udp.sendto(friend, peer.udp)
         self._udp.sendto(payload, peer.udp)
         return True
 
@@ -106,7 +118,7 @@ class GbeBackend:
         finally:
             transport.close()
             server.close()
-            for writer in list(self._streams.values()):
+            for writer in [*self._streams.values(), *self._inbound]:
                 writer.close()
 
     @staticmethod
@@ -156,10 +168,12 @@ class GbeBackend:
         tcp = (addr[0], message.tcp_port)
         for peer_id in message.ids or [message.source_id]:
             self._peers[peer_id] = _Peer(addr, tcp, message.appid, time.monotonic())
-        if message.tcp_port and tcp not in self._streams:
+        if 0 < message.tcp_port < 65536 and tcp not in self._streams and tcp not in self._dialing:
+            self._dialing.add(tcp)
             task = asyncio.ensure_future(self._connect(tcp))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
+            task.add_done_callback(lambda _: self._dialing.discard(tcp))
 
     async def _connect(self, tcp: tuple[str, int]) -> None:
         if tcp in self._streams:
@@ -173,25 +187,35 @@ class GbeBackend:
         await self._read(reader, writer, tcp)
 
     async def _accepted(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if len(self._inbound) >= MAX_INBOUND:
+            writer.close()
+            return
+        self._inbound.add(writer)
         await self._read(reader, writer, None)
 
     async def _read(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key: tuple[str, int] | None) -> None:
+        # an inbound peer that goes quiet mid-frame or forever is dropped; our own dials are re-made on the next announce
+        deadline = FRAME_TIMEOUT_S if key is None else None
         try:
             while True:
-                (size,) = struct.unpack("<I", await reader.readexactly(4))
+                (size,) = struct.unpack("<I", await asyncio.wait_for(reader.readexactly(4), deadline))
                 if size > MAX_FRAME:
                     break
-                message = wire.decode(await reader.readexactly(size))
+                message = wire.decode(await asyncio.wait_for(reader.readexactly(size), deadline))
                 if message.source_id == self.agent_id:
                     continue
                 self._touch(message.source_id)
                 if message.kind == "friend" and message.friend and message.friend.id:
+                    self._friends.pop(message.friend.id, None)
                     self._friends[message.friend.id] = message.friend
-        except (asyncio.IncompleteReadError, OSError, ValueError):
+                    while len(self._friends) > MAX_FRIENDS:
+                        del self._friends[next(iter(self._friends))]
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError, ValueError):
             pass
         finally:
             if key is not None and self._streams.get(key) is writer:
                 del self._streams[key]
+            self._inbound.discard(writer)
             writer.close()
 
 

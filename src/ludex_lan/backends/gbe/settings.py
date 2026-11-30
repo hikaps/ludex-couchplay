@@ -6,13 +6,22 @@ import os
 import tempfile
 from pathlib import Path
 
-SECTION = "[user::general]"
+SECTION = "user::general"
 KEYS = ("account_name", "account_steamid")
 
 
 def user_ini(pfx: Path) -> Path:
     """``configs.user.ini`` inside a Wine prefix (gbe reads it from the user's roaming AppData)."""
     return pfx / "drive_c/users/steamuser/AppData/Roaming/GSE Saves/settings/configs.user.ini"
+
+
+def _section(line: str) -> str | None:
+    """The lower-cased name of a ``[section]`` line, or None. Like gbe's ini parser: space inside the brackets and
+    text after the closing one are ignored."""
+    text = line.strip()
+    if not text.startswith("[") or "]" not in text:
+        return None
+    return text[1 : text.index("]")].strip().lower()
 
 
 def set_user(path: Path, name: str, steam_id: int) -> None:
@@ -27,19 +36,19 @@ def set_user(path: Path, name: str, steam_id: int) -> None:
         lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         lines = []
-    if not any(line.strip().lower() == SECTION for line in lines):
-        lines.append(SECTION)
+    if not any(_section(line) == SECTION for line in lines):
+        lines.append(f"[{SECTION}]")
     out: list[str] = []
     ours = False
     first = True
     for line in lines:
-        text = line.strip().lower()
-        if text.startswith("["):
-            ours = text == SECTION
+        section = _section(line)
+        if section is not None:
+            ours = section == SECTION
         elif ours and line.partition("=")[0].strip().lower() in KEYS:
             continue
         out.append(line)
-        if ours and text == SECTION and first:
+        if ours and section is not None and first:
             out += [f"account_name={name}", f"account_steamid={steam_id}"]
             first = False
     path.parent.mkdir(parents=True, exist_ok=True)

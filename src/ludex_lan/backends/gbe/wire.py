@@ -30,8 +30,8 @@ def varint(n: int) -> bytes:
 def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
     value = shift = 0
     while True:
-        if pos >= len(data) or shift > 63:
-            raise ValueError("truncated varint")
+        if pos >= len(data) or shift > 63 or (shift == 63 and data[pos] & 0x7E):
+            raise ValueError("truncated or oversized varint")
         byte = data[pos]
         pos += 1
         value |= (byte & 0x7F) << shift

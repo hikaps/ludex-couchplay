@@ -10,10 +10,13 @@ from __future__ import annotations
 import json
 import re
 import socket
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 PEER_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+MAX_REPLY = 64 * 1024
+READ_ONLY = ("invites", "peers")
 
 
 class ControlError(Exception):
@@ -51,22 +54,41 @@ def _sockets(directory: Path) -> list[Path]:
 
 
 def request(directory: Path, line: str, timeout: float = 1.0) -> str:
-    """Send one request to the newest answering host and return its reply line."""
+    """Send one request to the newest answering host and return its reply line.
+
+    One deadline covers every candidate and read. A reply must be a complete line of at most ``MAX_REPLY`` bytes.
+    A host that closes without one is skipped for read-only requests; for the others the request may already
+    have taken effect, so that is an error instead of a retry on an older host.
+    """
+    deadline = time.monotonic() + timeout
+    read_only = line in READ_ONLY
     for path in _sockets(directory):
         try:
             with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(timeout)
+                sock.settimeout(max(deadline - time.monotonic(), 0.001))
                 sock.connect(str(path))
                 sock.sendall(line.encode() + b"\n")
                 reply = b""
                 while not reply.endswith(b"\n"):
+                    if len(reply) > MAX_REPLY:
+                        raise ControlError(f"reply from {path} is too long")
+                    sock.settimeout(max(deadline - time.monotonic(), 0.001))
                     chunk = sock.recv(4096)
                     if not chunk:
                         break
                     reply += chunk
-                return reply.decode().strip()
         except OSError:
+            if time.monotonic() >= deadline:
+                break
             continue  # stale socket, or a host that went away mid-request
+        if not reply.endswith(b"\n"):
+            if read_only:
+                continue
+            raise ControlError(f"{path} closed without a complete reply")
+        try:
+            return reply[:-1].decode().strip()
+        except UnicodeDecodeError as error:
+            raise ControlError(f"{path} sent a reply that is not UTF-8") from error
     raise ControlError(f"no ludex-lan agent answers in {directory}")
 
 
@@ -84,6 +106,8 @@ def invites(directory: Path) -> list[Invite]:
 
 def answer(directory: Path, invite: Invite, accept: bool) -> bool:
     """Accept or decline an invite. False when the host no longer knows it."""
+    if not PEER_ID.fullmatch(invite.id):
+        return False
     return request(directory, f"{'accept' if accept else 'decline'} {invite.id}") == "1"
 
 
@@ -94,16 +118,15 @@ def peers(directory: Path) -> Roster | None:
         return None
     try:
         data = json.loads(reply)
-        found = [
-            Peer(
-                str(item["id"]),
-                str(item["name"]),
-                bool(item["with_me"]),
-                bool(item["this_pc"]),
-            )
-            for item in data["peers"]
-        ]
-        return Roster(bool(data["can_invite"]), found)
+        found = []
+        for item in data["peers"]:
+            flags = (item["with_me"], item["this_pc"])
+            if not all(isinstance(flag, bool) for flag in flags):
+                raise TypeError("flag is not a boolean")
+            found.append(Peer(str(item["id"]), str(item["name"]), *flags))
+        if not isinstance(data["can_invite"], bool):
+            raise TypeError("can_invite is not a boolean")
+        return Roster(data["can_invite"], found)
     except (ValueError, KeyError, TypeError) as error:
         raise ControlError(f"unexpected reply to peers: {reply!r}") from error
 

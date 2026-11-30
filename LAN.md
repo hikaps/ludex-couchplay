@@ -23,7 +23,9 @@ An invite is only handed to the game after the player accepts in the overlay.
 
 ### gbe
 
-ludex-lan does not patch or launch games. A game takes part once it runs with gbe_fork's `steam_api(64).dll`:
+ludex-lan does not patch or launch games. `ludex patches` comes from the separate
+[ludex-patches](https://github.com/hikaps/ludex-patches) plugin (`ludex plugin add ludex-patches`). A game takes part
+once it runs with gbe_fork's `steam_api(64).dll`:
 
 ```sh
 ludex patches patch --directory "<game dir>" gbe_fork --app-id 49520    # ludex-patches: pinned gbe_fork, restorable
@@ -51,8 +53,8 @@ need only a shared network, such as a LAN or a VPN that passes UDP broadcast (gb
 
 The agent is another gbe peer. Players are listed as soon as their game announces itself, by Steam id until the game
 sends its name. A game sends its name, app id and lobby when it creates or leaves a lobby, so **an invite can only be
-sent once the inviter's game has a lobby** (host or open one first); the picker says so otherwise. The invited player
-only needs to be running the same game.
+sent once the inviter's game has a lobby or a joinable `connect` session** (host or open one first); the picker says so
+otherwise. The invited player only needs to be running the same game.
 
 ### Agent
 
@@ -88,15 +90,15 @@ ludex-lan-overlay --player "Player 2" --pane 1920,0,1920,1080
 ```
 
 - `--player`: the CouchPlay player name whose controller answers. It also selects the agent's control socket.
-- `--pane`: `X,Y,WIDTH,HEIGHT` of that player's pane. The overlay is placed in its top-left corner with a KWin
-  script, so it needs KDE Plasma.
+- `--pane`: `X,Y,WIDTH,HEIGHT` of that player's pane (default: asked of `couchplay pad panes`). The overlay is placed
+  in its top-left corner with a KWin script, so it needs KDE Plasma.
 - `--control-dir`: the agent's control directory for that player (default: `$XDG_RUNTIME_DIR/ludex-lan/<player>`;
   `LUDEX_LAN_CONTROL_DIR` sets a base folder in which each player gets its own `<player>` folder).
 - `--couchplay`: command that runs CouchPlay. Default: `couchplay`, else `flatpak run --die-with-parent
   io.github.hikaps.couchplay`.
 
-Requires a CouchPlay with `pad capture` (not released yet). Run one overlay per player; the pane geometry is
-passed by hand for now.
+Requires a CouchPlay with `pad capture` (not released yet). Run one overlay per player. Without `--pane` the pane is
+asked of CouchPlay (`pad panes`); pass it by hand when that is unavailable.
 
 ## Development
 

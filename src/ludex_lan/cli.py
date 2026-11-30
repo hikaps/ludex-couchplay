@@ -21,7 +21,10 @@ def parse_player(value: str) -> tuple[str, str]:
         return name, str(identity.steam_id(name))
     if not (steam_id.isascii() and steam_id.isdigit()):
         raise argparse.ArgumentTypeError(f"{steam_id!r} is not a Steam id (digits only)")
-    return name, steam_id
+    number = int(steam_id)
+    if not 0 < number < 2**64:
+        raise argparse.ArgumentTypeError(f"{steam_id!r} is not a 64-bit Steam id")
+    return name, str(number)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,7 +44,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--backend", choices=sorted(BACKENDS), default="gbe")
 
     args = parser.parse_args(argv)
+    names = [name for name, _ in args.player]
     ids = dict(args.player)
+    if len(ids) != len(names):
+        parser.error("two --player entries have the same name")
+    if len(set(ids.values())) != len(ids):
+        parser.error("two --player entries have the same Steam id")
     try:
         asyncio.run(_serve(Agent(BACKENDS[args.backend](), list(ids), ids.__getitem__)))
     except OSError as error:
