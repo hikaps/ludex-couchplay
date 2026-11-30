@@ -65,7 +65,9 @@ def test_storage_is_the_configured_folder_else_the_installations_default(install
     assert lan_session.storage_dir(install) == Path("/mnt/a b")
 
 
-def test_the_installation_follows_the_command_that_starts_couchplay(tmp_path):
+def test_the_installation_follows_the_command_that_starts_couchplay(tmp_path, monkeypatch):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     flatpak = lan_session.install_for(["/usr/bin/flatpak", "run", lan_session.FLATPAK_ID], tmp_path)
     native = lan_session.install_for(["/usr/bin/couchplay-gamemode"], tmp_path)
     assert flatpak.config == tmp_path / ".var/app/io.github.hikaps.couchplay/config/couchplayrc"
