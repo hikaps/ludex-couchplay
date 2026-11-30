@@ -122,3 +122,40 @@ def test_the_session_survives_an_agent_that_cannot_start(session, monkeypatch):
     monkeypatch.setattr(lan_session.Agent, "serve", broken)
     argv = ["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "raise SystemExit(4)"]
     assert lan_session.main(argv) == 4
+
+
+def _game(home, library=None):
+    library = library or home / ".local/share/Steam"
+    binaries = library / "steamapps/common/Game/Binaries"
+    binaries.mkdir(parents=True)
+    (library / "steamapps/appmanifest_5.acf").write_text('"AppState"\n{\n\t"installdir"\t\t"Game"\n}\n')
+    return binaries
+
+
+def test_a_game_is_patched_when_its_dll_differs_from_the_backup_ludex_patches_keeps(tmp_path):
+    binaries = _game(tmp_path)
+    (binaries / "steam_api.dll").write_bytes(b"original")
+    assert lan_session.gbe_patched("5", tmp_path) is False
+    (binaries / "steam_api.dll.bak").write_bytes(b"original")  # restored: dll equals its backup
+    assert lan_session.gbe_patched("5", tmp_path) is False
+    (binaries / "steam_api.dll").write_bytes(b"gbe")
+    assert lan_session.gbe_patched("5", tmp_path) is True
+
+
+def test_the_game_is_found_in_a_library_listed_by_steam_and_a_missing_one_is_unknown(tmp_path):
+    other = tmp_path / "games"
+    binaries = _game(tmp_path, other)
+    (binaries / "steam_api64.dll").write_bytes(b"gbe")
+    (binaries / "steam_api64.dll.bak").write_bytes(b"original")
+    steamapps = tmp_path / ".local/share/Steam/steamapps"
+    steamapps.mkdir(parents=True)
+    (steamapps / "libraryfolders.vdf").write_text(f'"libraryfolders"\n{{\n"1"\n{{\n"path"\t"{other}"\n}}\n}}\n')
+    assert lan_session.gbe_patched("5", tmp_path) is True
+    assert lan_session.gbe_patched("6", tmp_path) is None
+
+
+def test_main_warns_but_still_starts_when_the_game_is_not_patched(session, monkeypatch, capsys):
+    monkeypatch.setattr(lan_session, "gbe_patched", lambda app_id: False)
+    argv = ["--profile", "steam", "--app-id", "49520", "--", sys.executable, "-c", "raise SystemExit(5)"]
+    assert lan_session.main(argv) == 5
+    assert "does not run gbe_fork" in capsys.readouterr().out
