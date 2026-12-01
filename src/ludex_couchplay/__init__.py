@@ -59,8 +59,8 @@ LAN_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from ludex_couchpla
 def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | None:
     """What ``--quick N`` needs to run a local game once per player: ``(options, program argv, folder)``.
 
-    The game must have an executable set, and a Windows game also a runner and ``umu-run``, as in Ludex's own
-    launch. The prefix is left out: each player gets its own default prefix in its own home.
+    The game must have an executable set: a native one must be executable, a Windows one (``.exe``) needs a
+    runner and ``umu-run``, as in Ludex's own launch. The prefix is left out: each player gets its own default prefix in its own home.
     """
     if not context.executable:
         return None
@@ -69,6 +69,8 @@ def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | N
         exe = context.folder / exe
     if not exe.is_absolute() or not exe.is_file():
         return None
+    if not context.runner and (exe.suffix.lower() == ".exe" or not os.access(exe, os.X_OK)):
+        return None  # a Windows program needs a runner; a native one must be executable
     env = {k: v for k, v in context.env.items() if k != "WINEPREFIX"}
     program = [str(exe)]
     if context.runner:

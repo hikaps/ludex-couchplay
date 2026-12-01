@@ -53,8 +53,9 @@ def test_nothing_is_offered_without_couchplay_or_a_launchable_game_and_bad_value
 
 def _local(tmp_path, **kw):
     exe = tmp_path / "game" / "run.sh"
-    exe.parent.mkdir()
+    exe.parent.mkdir(exist_ok=True)
     exe.write_text("")
+    exe.chmod(0o755)
     return GameContext(title="G", folder=exe.parent, executable=kw.pop("executable", "run.sh"), **kw), exe
 
 
@@ -67,16 +68,18 @@ def test_a_local_game_runs_its_program_once_per_player_in_a_quick_session(native
 
 def test_a_windows_local_game_goes_through_umu_with_its_runner_and_no_host_prefix(native, tmp_path, monkeypatch):
     context, exe = _local(tmp_path, runner="GE-Proton", prefix=tmp_path / "host-prefix")
-    which = {"couchplay-gamemode": native, "umu-run": "/usr/bin/umu-run"}
+    umu = tmp_path / "umu-run-link"
+    umu.symlink_to(native)  # any existing file: the real path is what CouchPlay is given
+    which = {"couchplay-gamemode": native, "umu-run": str(umu)}
     monkeypatch.setattr(cp.shutil, "which", lambda name: which.get(name))
     monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
     [play] = cp.actions("local", "x", {}, context)
     assert play.argv == [native, "--quick", "2", "--env", "PROTONPATH=/runners/GE-Proton", "--env", "GAMEID=umu-0",
-                         "--cwd", str(exe.parent), "--", "/usr/bin/umu-run", str(exe)]
+                         "--cwd", str(exe.parent), "--", str(Path(native).resolve()), str(exe)]
     assert "WINEPREFIX" not in " ".join(play.argv)
     del which["umu-run"]
     assert cp.actions("local", "x", {}, context) == []
-    which["umu-run"] = "/usr/bin/umu-run"
+    which["umu-run"] = str(umu)
 
     def missing(ref):
         raise cp.LudexError("runner_not_found", ref)
@@ -85,9 +88,19 @@ def test_a_windows_local_game_goes_through_umu_with_its_runner_and_no_host_prefi
     assert cp.actions("local", "x", {}, context) == []
 
 
-def test_a_local_game_needs_an_executable_that_exists(native, tmp_path):
+def test_a_local_game_needs_an_executable_that_can_run(native, tmp_path):
     assert cp.actions("local", "x", {}, _local(tmp_path, executable=None)[0]) == []
     assert cp.actions("local", "x", {}, GameContext(title="G", folder=tmp_path, executable="missing.sh")) == []
+    context, exe = _local(tmp_path)
+    exe.chmod(0o644)  # a native program that cannot be executed
+    assert cp.actions("local", "x", {}, context) == []
+
+
+def test_a_windows_program_without_a_runner_is_not_offered(native, tmp_path):
+    exe = tmp_path / "Game.EXE"
+    exe.write_text("")
+    exe.chmod(0o755)
+    assert cp.actions("local", "x", {}, GameContext(title="G", folder=tmp_path, executable=str(exe))) == []
 
 
 def test_the_flatpak_is_used_when_the_command_is_missing(monkeypatch, tmp_path):
