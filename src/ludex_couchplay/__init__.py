@@ -14,7 +14,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ludex.plugins import ConfigField, GameAction, Provider
+from ludex.plugins import ConfigField, GameAction, GameContext, Provider
 
 FLATPAK_ID = "io.github.hikaps.couchplay"
 
@@ -52,7 +52,7 @@ PLAYERS = ("2", "3", "4")
 LAN_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from ludex_couchplay.lan_session import main; sys.exit(main())"
 
 
-def actions(store: str, store_id: str, settings: Mapping[str, str]) -> Sequence[GameAction]:
+def actions(store: str, store_id: str, settings: Mapping[str, str], context: GameContext) -> Sequence[GameAction]:
     game = game_argument(store, str(store_id))
     start = command() if game else None
     if start is None or game is None:
@@ -62,10 +62,11 @@ def actions(store: str, store_id: str, settings: Mapping[str, str]) -> Sequence[
     if profile and not profile.startswith("-") and "\0" not in profile:
         found.append(GameAction("split-screen", "Play split-screen", [*start, "--profile", profile, "--start", "--game", game]))
         if store == "steam" and settings.get("lan") == "yes":
+            where = [f"--game-dir={context.folder}"] if context.folder else []
             found.append(GameAction(
                 "split-screen-lan", "Play split-screen with LAN invites",
                 [sys.executable, "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
-                 "--profile", profile, "--app-id", str(store_id), "--",
+                 "--profile", profile, "--app-id", str(store_id), *where, "--",
                  *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
             ))
     players = settings.get("players", PLAYERS[0])

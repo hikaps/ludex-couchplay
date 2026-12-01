@@ -28,7 +28,7 @@ CouchPlay is found as the `couchplay-gamemode` command, else as the Flatpak `io.
 | `heroic` (sideloads) | `heroic:sideload:APPNAME` |
 | `epic` | `heroic:legendary:APPNAME` |
 
-Needs ludex 0.65.0 or later (plugin `actions`).
+Needs ludex 0.67.0 or later (plugin `actions` with the game `context`).
 
 ## Develop
 

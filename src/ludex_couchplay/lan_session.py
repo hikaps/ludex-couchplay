@@ -176,37 +176,22 @@ def launch_lock() -> Iterator[bool]:
             yield True
 
 
-def gbe_patched(app_id: str, home: Path | None = None) -> bool | None:
-    """Whether the Steam game's ``steam_api`` DLL was replaced (``ludex patches`` keeps the original as ``.bak``).
+def gbe_patched(folder: Path | None) -> bool | None:
+    """Whether the game's ``steam_api`` DLL was replaced (``ludex patches`` keeps the original as ``.bak``).
 
-    A DLL that equals its ``.bak`` was restored, so it counts as unpatched. None: the install was not found.
+    A DLL that equals its ``.bak`` was restored, so it counts as unpatched. None: the game's folder is unknown.
     """
-    home = home or Path.home()
-    roots = (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".var/app/com.valvesoftware.Steam/data/Steam")
-    libraries = [home / root for root in roots]
-    for root in list(libraries):
-        for vdf in ("steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"):
-            with contextlib.suppress(OSError):
-                text = (root / vdf).read_text(encoding="utf-8", errors="replace")
-                libraries += [Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s+"([^"]+)"', text)]
-    for library in libraries:
-        try:
-            manifest = (library / f"steamapps/appmanifest_{app_id}.acf").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        match = re.search(r'"installdir"\s+"([^"]+)"', manifest)
-        if not match or "/" in match.group(1) or match.group(1) == "..":
-            continue
-        patched = False
-        for folder, _, names in os.walk(library / "steamapps/common" / match.group(1)):
-            for name in names:
-                if name.lower() in ("steam_api.dll", "steam_api64.dll"):
-                    dll = Path(folder, name)
-                    backup = dll.with_name(name + ".bak")
-                    with contextlib.suppress(OSError):
-                        patched = patched or (backup.is_file() and not filecmp.cmp(dll, backup, shallow=False))
-        return patched
-    return None
+    if folder is None:
+        return None
+    patched = False
+    for directory, _, names in os.walk(folder):
+        for name in names:
+            if name.lower() in ("steam_api.dll", "steam_api64.dll"):
+                dll = Path(directory, name)
+                backup = dll.with_name(name + ".bak")
+                with contextlib.suppress(OSError):
+                    patched = patched or (backup.is_file() and not filecmp.cmp(dll, backup, shallow=False))
+    return patched
 
 
 def _report(message: str) -> None:
@@ -237,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ludex-couchplay-lan", description=__doc__)
     parser.add_argument("--profile", required=True)
     parser.add_argument("--app-id", required=True)
+    parser.add_argument("--game-dir", type=Path, help="the folder the game is installed in, as Ludex reports it")
     parser.add_argument("couchplay", nargs=argparse.REMAINDER, help="after --: the CouchPlay command to run")
     args = parser.parse_args(argv)
     couchplay = args.couchplay[1:] if args.couchplay[:1] == ["--"] else args.couchplay
@@ -273,9 +259,9 @@ def main(argv: list[str] | None = None) -> int:
                     _report(f"{player}: could not write the gbe identity: {error}")
                 else:
                     _report(f"{player}: gbe id {ids[player]} -> {ini}")
-        patched = gbe_patched(args.app_id)
+        patched = gbe_patched(args.game_dir)
         if patched is None:
-            _report(f"warning: could not find the install of app {args.app_id}, so whether it runs gbe_fork is unknown")
+            _report(f"warning: Ludex did not report where app {args.app_id} is installed, so whether it runs gbe_fork is unknown")
         elif not patched:
-            _report(f"warning: app {args.app_id} does not run gbe_fork, so LAN invites will find no players. Patch it first: ludex patches patch --directory <game folder> gbe_fork --app-id {args.app_id}")
+            _report(f'warning: app {args.app_id} does not run gbe_fork, so LAN invites will find no players. Patch it first: ludex patches patch --directory "{args.game_dir}" gbe_fork --app-id {args.app_id}')
         return asyncio.run(_session(players, ids, couchplay))
