@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -33,7 +34,14 @@ def set_user(path: Path, name: str, steam_id: int) -> None:
     if not name or any(c in name for c in "\r\n="):
         raise ValueError(f"{name!r} cannot be a gbe account name")
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags), encoding="utf-8", newline="") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise OSError(f"{path} is not a regular file")
+            text = file.read()
+        lines = text.replace("\r\n", "\n").split("\n")
+        if lines[-1] == "":
+            lines.pop()
     except FileNotFoundError:
         lines = []
     if not any(_section(line) == SECTION for line in lines):

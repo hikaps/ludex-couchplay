@@ -62,14 +62,28 @@ def install_for(couchplay: list[str], home: Path | None = None) -> Install:
 
 
 _ESCAPES = {"s": " ", "t": "\t", "n": "\n", "r": "\r", "\\": "\\"}
-_MODIFIER = re.compile(r"\[\$[a-z]+\](?=\s*(?:=|$))", re.IGNORECASE | re.MULTILINE)  # KConfig's [$i] on a group or key
+_GROUP = re.compile(r"(\[\$[a-z]+\])+(?=\s*$)", re.IGNORECASE)  # KConfig's [$i] after a group header
+_KEY = re.compile(r"(\[\$[a-z]+\])+(?=\s*=)", re.IGNORECASE)  # ... and before a key's "="
+
+
+def _unlock(text: str) -> str:
+    """Drop KConfig's ``[$i]`` modifiers from headers and keys; a value keeps its brackets."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("["):
+            line = _GROUP.sub("", line)
+        else:
+            key, equals, value = line.partition("=")
+            line = _KEY.sub("", key + equals) + value
+        out.append(line)
+    return "\n".join(out)
 
 
 def _ini(path: Path) -> configparser.ConfigParser | None:
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.optionxform = str  # type: ignore[assignment,method-assign]  # Qt keys are case-sensitive
     try:
-        parser.read_string(_MODIFIER.sub("", path.read_text(encoding="utf-8")))
+        parser.read_string(_unlock(path.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, configparser.Error):
         return None
     return parser
@@ -94,14 +108,12 @@ def _safe_name(player: str) -> bool:
 def profile_players(install: Install, profile: str) -> list[str]:
     """The players of a saved CouchPlay profile, in seat order.
 
-    CouchPlay opens ``<profile>.conf`` and reads the ``instanceCount`` (default 2) seats ``Instance0``...; a profile
-    whose file name differs from its name is found by its ``[General] name``.
+    CouchPlay opens ``<profile>.conf`` itself and reads its ``instanceCount`` (default 2) seats ``Instance0``...
     """
-    named = install.profiles / f"{profile}.conf" if _safe_name(profile) else None
-    for path in [*([named] if named else []), *sorted(install.profiles.glob("*.conf"))]:
-        parser = _ini(path)
-        if not parser or (path != named and _value(parser, "General", "name") != profile):
-            continue
+    if not _safe_name(profile):
+        return []
+    parser = _ini(install.profiles / f"{profile}.conf")
+    if parser:
         count = _value(parser, "General", "instanceCount")
         seats = range(int(count) if count.isascii() and count.isdigit() else 2)
         players = [_value(parser, f"Instance{n}", "player") or _value(parser, f"Instance{n}", "username") for n in seats]  # username: older profiles
@@ -206,11 +218,23 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
             print(f"LAN agent stopped: {task.exception()}", file=sys.stderr, flush=True)
 
     agent.add_done_callback(stopped)
+    started: list[asyncio.subprocess.Process] = []
+    early: list[bool] = []
+
+    def stop() -> None:
+        if started:
+            stop_couchplay(started[0])
+        else:
+            early.append(True)  # asked to stop while CouchPlay was still being spawned
+
     try:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            asyncio.get_running_loop().add_signal_handler(number, stop)
         # Its own process group, so a stop signal sent to ours does not also reach it directly.
         process = await asyncio.create_subprocess_exec(*couchplay, start_new_session=True)
-        for number in (signal.SIGINT, signal.SIGTERM):
-            asyncio.get_running_loop().add_signal_handler(number, stop_couchplay, process)
+        started.append(process)
+        if early:
+            stop_couchplay(process)
         return await process.wait()
     finally:
         agent.cancel()

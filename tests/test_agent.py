@@ -204,3 +204,13 @@ def test_a_control_dir_owned_by_someone_else_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_module.os, "getuid", lambda: other)
     with pytest.raises(OSError):
         agent_module.private_dir(path)
+
+
+def test_a_restarted_agent_does_not_reuse_the_ids_an_overlay_still_shows(backend):
+    message = {"id": "x", "from_id": "3", "from_name": "C", "to_id": "2", "game": "1", "session": "lobby:1"}
+    ids = []
+    for _ in range(2):
+        fresh = Agent(backend, ["a", "b"], {"a": "1", "b": "2"}.__getitem__)
+        fresh.receive(message)
+        ids.append(json.loads(ask(fresh, "b", "invites"))[0]["id"])
+    assert ids[0] != ids[1]

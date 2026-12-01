@@ -80,10 +80,10 @@ def test_the_lan_action_is_an_opt_in_for_steam_games_with_a_profile(native):
     ids = [a.id for a in cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, CTX)]
     assert ids == ["split-screen", "split-screen-lan", "quick"]
     lan = cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, GameContext(title="Game", folder=Path("/games/-Game")))[1]
-    assert lan.argv[:3] == [cp.sys.executable, "-c", cp.LAN_BOOT]
-    assert lan.argv[4:10] == ["--profile", "Couch", "--app-id", "220", "--game-dir=/games/-Game", "--"]
-    assert lan.argv[10:] == [native, "--profile", "Couch", "--start", "--exit-after-session", "--game", "steam:220"]
+    assert lan.argv[:4] == [cp.sys.executable, "-P", "-c", cp.LAN_BOOT]
+    assert lan.argv[5:11] == ["--profile", "Couch", "--app-id", "220", "--game-dir=/games/-Game", "--"]
+    assert lan.argv[11:] == [native, "--profile", "Couch", "--start", "--exit-after-session", "--game", "steam:220"]
     unknown = cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, CTX)[1]  # Ludex does not know the folder
-    assert unknown.argv[4:9] == ["--profile", "Couch", "--app-id", "220", "--"]
+    assert unknown.argv[5:10] == ["--profile", "Couch", "--app-id", "220", "--"]
     for store, settings in (("steam", {"profile": "Couch", "lan": "no"}), ("steam", {"lan": "yes"}), ("heroic", {"profile": "Couch", "lan": "yes"})):
         assert "split-screen-lan" not in [a.id for a in cp.actions(store, "220", settings, CTX)]

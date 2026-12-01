@@ -25,6 +25,7 @@ EXPIRE_S = 20.0
 MAX_FRAME = 1 << 20
 MAX_FRIENDS = 256
 MAX_INBOUND = 64
+MAX_OUTBOUND = 64
 FRAME_TIMEOUT_S = 60.0
 MAX_DATAGRAM = 16384
 
@@ -168,7 +169,7 @@ class GbeBackend:
         tcp = (addr[0], message.tcp_port)
         for peer_id in message.ids or [message.source_id]:
             self._peers[peer_id] = _Peer(addr, tcp, message.appid, time.monotonic())
-        if 0 < message.tcp_port < 65536 and tcp not in self._streams and tcp not in self._dialing:
+        if 0 < message.tcp_port < 65536 and tcp not in self._streams and tcp not in self._dialing and len(self._streams) + len(self._dialing) < MAX_OUTBOUND:
             self._dialing.add(tcp)
             task = asyncio.ensure_future(self._connect(tcp))
             self._tasks.add(task)
@@ -194,8 +195,8 @@ class GbeBackend:
         await self._read(reader, writer, None)
 
     async def _read(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, key: tuple[str, int] | None) -> None:
-        # an inbound peer that goes quiet mid-frame or forever is dropped; our own dials are re-made on the next announce
-        deadline = FRAME_TIMEOUT_S if key is None else None
+        # a peer that goes quiet mid-frame or forever is dropped; our own dials are re-made on the next announce
+        deadline = FRAME_TIMEOUT_S
         try:
             while True:
                 (size,) = struct.unpack("<I", await asyncio.wait_for(reader.readexactly(4), deadline))

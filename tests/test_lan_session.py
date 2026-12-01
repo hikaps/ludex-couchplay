@@ -161,15 +161,17 @@ def test_only_the_seats_up_to_instance_count_are_players_and_unsafe_names_are_dr
     assert lan_session.profile_players(install, "bad") == ["ok"]
 
 
-def test_a_profile_is_opened_by_its_file_name_before_its_embedded_name(install):
+def test_a_profile_is_opened_by_its_file_name_as_couchplay_does(install):
     (install.profiles / "file.conf").write_text("[General]\nname=Other\n[Instance0]\nplayer=x\n")
     assert lan_session.profile_players(install, "file") == ["x"]
-    assert lan_session.profile_players(install, "Other") == ["x"]
+    assert lan_session.profile_players(install, "Other") == []  # CouchPlay would not find Other.conf
 
 
 def test_a_locked_kconfig_group_or_key_still_reads(install):
     install.config.write_text("[Players][$i]\nStorageDir[$i]=/mnt/locked\n")
     assert lan_session.storage_dir(install) == Path("/mnt/locked")
+    install.config.write_text("[Players]\nStorageDir=/mnt/odd[$i]\n")
+    assert lan_session.storage_dir(install) == Path("/mnt/odd[$i]")  # a value keeps its brackets
 
 
 def test_native_paths_follow_absolute_xdg_overrides(tmp_path, monkeypatch):
@@ -222,3 +224,17 @@ def test_descendants_find_grandchildren_through_a_launcher():
         for pid in [*lan_session._descendants(child.pid), child.pid]:
             os.kill(pid, 9)
         child.wait()
+
+
+def test_set_user_does_not_follow_a_symlink_or_split_on_unicode_separators(tmp_path):
+    outside = tmp_path / "outside.ini"
+    outside.write_text("secret=1\n")
+    link = tmp_path / "configs.user.ini"
+    link.symlink_to(outside)
+    with pytest.raises(OSError):
+        set_user(link, "couch2", 5)
+    assert outside.read_text() == "secret=1\n"
+    plain = tmp_path / "plain.ini"
+    plain.write_text("[main]\nnote=a\u2028b\n")
+    set_user(plain, "couch2", 5)
+    assert "note=a\u2028b\n" in plain.read_text()

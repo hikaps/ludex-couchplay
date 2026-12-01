@@ -159,7 +159,14 @@ def test_a_non_utf8_reply_is_a_control_error(directory):
 
 
 def test_an_oversized_reply_is_refused(directory):
-    serve(directory, "run-1.sock", {"invites": b"x" * (control.MAX_REPLY + 5000)})
+    serve(directory, "run-1.sock", {"invites": b"x" * (control.MAX_REPLY + 5000) + b"\n"})  # complete frame, too long
+    with pytest.raises(ControlError, match="too long"):
+        control.invites(directory)
+
+
+@pytest.mark.parametrize("reply", ["{}", '[{"id":1,"name":"a"}]', '[{"id":"i1"}]'])
+def test_an_invite_list_of_the_wrong_shape_is_refused(directory, reply):
+    serve(directory, "run-1.sock", {"invites": reply})
     with pytest.raises(ControlError):
         control.invites(directory)
 

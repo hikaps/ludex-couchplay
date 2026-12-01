@@ -62,31 +62,46 @@ def request(directory: Path, line: str, timeout: float = 1.0) -> str:
     """
     deadline = time.monotonic() + timeout
     read_only = line in READ_ONLY
+
+    def remaining() -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the control deadline passed")
+        return left
+
     for path in _sockets(directory):
+        sent = False
         try:
             with socket.socket(socket.AF_UNIX) as sock:
-                sock.settimeout(max(deadline - time.monotonic(), 0.001))
+                sock.settimeout(remaining())
                 sock.connect(str(path))
+                sock.settimeout(remaining())
                 sock.sendall(line.encode() + b"\n")
+                sent = True
                 reply = b""
-                while not reply.endswith(b"\n"):
+                while b"\n" not in reply:
                     if len(reply) > MAX_REPLY:
                         raise ControlError(f"reply from {path} is too long")
-                    sock.settimeout(max(deadline - time.monotonic(), 0.001))
+                    sock.settimeout(remaining())
                     chunk = sock.recv(4096)
                     if not chunk:
                         break
                     reply += chunk
-        except OSError:
+        except OSError as error:
+            if sent and not read_only:
+                raise ControlError(f"{path} failed after the request was sent: {error}") from error
             if time.monotonic() >= deadline:
                 break
             continue  # stale socket, or a host that went away mid-request
-        if not reply.endswith(b"\n"):
+        frame, newline, _ = reply.partition(b"\n")
+        if not newline:
             if read_only:
                 continue
             raise ControlError(f"{path} closed without a complete reply")
+        if len(frame) > MAX_REPLY:
+            raise ControlError(f"reply from {path} is too long")
         try:
-            return reply[:-1].decode().strip()
+            return frame.decode().strip()
         except UnicodeDecodeError as error:
             raise ControlError(f"{path} sent a reply that is not UTF-8") from error
     raise ControlError(f"no ludex-lan agent answers in {directory}")
@@ -99,7 +114,9 @@ def invites(directory: Path) -> list[Invite]:
         return []
     try:
         items = json.loads(reply)
-        return [Invite(str(item["id"]), str(item["name"])) for item in items]
+        if not isinstance(items, list) or not all(isinstance(item, dict) and isinstance(item["id"], str) and isinstance(item["name"], str) for item in items):
+            raise TypeError("not a list of invites")
+        return [Invite(item["id"], item["name"]) for item in items]
     except (ValueError, KeyError, TypeError) as error:
         raise ControlError(f"unexpected reply to invites: {reply!r}") from error
 
@@ -119,11 +136,15 @@ def peers(directory: Path) -> Roster | None:
     try:
         data = json.loads(reply)
         found = []
+        if not isinstance(data["peers"], list):
+            raise TypeError("peers is not a list")
         for item in data["peers"]:
+            if not (isinstance(item["id"], str) and isinstance(item["name"], str)):
+                raise TypeError("id or name is not a string")
             flags = (item["with_me"], item["this_pc"])
             if not all(isinstance(flag, bool) for flag in flags):
                 raise TypeError("flag is not a boolean")
-            found.append(Peer(str(item["id"]), str(item["name"]), *flags))
+            found.append(Peer(item["id"], item["name"], *flags))
         if not isinstance(data["can_invite"], bool):
             raise TypeError("can_invite is not a boolean")
         return Roster(data["can_invite"], found)

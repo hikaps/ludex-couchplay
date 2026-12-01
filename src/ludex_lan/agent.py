@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import stat
 import time
 import uuid
@@ -62,6 +63,7 @@ class Agent:
         self._ids = {player_id(player) for player in players}
         self._pending: dict[str, PendingInvite] = {}
         self._serial = 0
+        self._epoch = secrets.token_hex(4)  # a restarted agent must not reuse the ids an overlay still shows
 
     def _me(self, player: str) -> Presence | None:
         mine = self._player_id(player)
@@ -137,7 +139,7 @@ class Agent:
         for key in [k for k, i in self._pending.items() if (i.from_id, i.to_id) == (message["from_id"], message["to_id"])]:
             del self._pending[key]
         self._serial += 1
-        local = f"i{self._serial}"  # the sender's id never reaches the line-based control protocol
+        local = f"i{self._epoch}x{self._serial}"  # the sender's id never reaches the line-based control protocol
         fields = {key: message[key] for key in FIELDS}
         self._pending[local] = PendingInvite(**{**fields, "id": local}, at=time.monotonic())
         return "1"

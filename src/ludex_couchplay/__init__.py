@@ -65,7 +65,7 @@ def actions(store: str, store_id: str, settings: Mapping[str, str], context: Gam
             where = [f"--game-dir={context.folder}"] if context.folder else []
             found.append(GameAction(
                 "split-screen-lan", "Play split-screen with LAN invites",
-                [sys.executable, "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
+                [sys.executable, "-P", "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
                  "--profile", profile, "--app-id", str(store_id), *where, "--",
                  *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
             ))
