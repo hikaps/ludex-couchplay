@@ -31,23 +31,76 @@ def test_game_argument_maps_each_store_to_couchplays_form(store, store_id, expec
     assert cp.game_argument(store, store_id) == expected
 
 
-def test_a_profile_adds_the_profile_action_and_a_quick_session_is_always_offered(native):
-    [quick] = cp.actions("steam", "220", {}, CTX)
-    assert (quick.id, quick.label) == ("quick", "Quick split-screen (2 players)")
-    assert quick.argv == [native, "--quick", "2", "--game", "steam:220"]
-    profile, quick = cp.actions("steam", "220", {"profile": "Couch", "players": "4"}, CTX)
-    assert (profile.id, profile.label) == ("split-screen", "Play split-screen")
-    assert profile.argv == [native, "--profile", "Couch", "--start", "--game", "steam:220"]
-    assert quick.label == "Quick split-screen (4 players)" and quick.argv[1:3] == ["--quick", "4"]
+def test_every_game_gets_the_same_button_and_a_profile_decides_what_it_starts(native):
+    [play] = cp.actions("steam", "220", {}, CTX)
+    assert (play.id, play.label) == ("split-screen", "Play split-screen")
+    assert play.argv == [native, "--quick", "2", "--game", "steam:220"]
+    play, quick = cp.actions("steam", "220", {"profile": "Couch", "players": "4"}, CTX)
+    assert (play.id, play.label) == ("split-screen", "Play split-screen")
+    assert play.argv == [native, "--profile", "Couch", "--start", "--game", "steam:220"]
+    assert (quick.id, quick.label) == ("quick", "Quick split-screen (4 players)") and quick.argv[1:3] == ["--quick", "4"]
 
 
-def test_nothing_is_offered_for_an_unsupported_store_or_without_couchplay_and_bad_values_are_ignored(native, monkeypatch):
-    assert cp.actions("local", "x", {"profile": "Couch"}, CTX) == []
-    assert [a.id for a in cp.actions("steam", "220", {"profile": "  "}, CTX)] == ["quick"]
-    assert [a.id for a in cp.actions("steam", "220", {"profile": "--game"}, CTX)] == ["quick"]  # a profile can never act as an option
+def test_nothing_is_offered_without_couchplay_or_a_launchable_game_and_bad_values_are_ignored(native, monkeypatch):
+    assert cp.actions("local", "x", {"profile": "Couch"}, CTX) == []  # no executable known
+    assert [a.id for a in cp.actions("steam", "220", {"profile": "  "}, CTX)] == ["split-screen"]
+    [no_profile] = cp.actions("steam", "220", {"profile": "--game"}, CTX)  # a profile can never act as an option
+    assert no_profile.argv[1] == "--quick"
     assert cp.actions("steam", "220", {"players": "9; rm"}, CTX) == []  # no profile, and a count CouchPlay would refuse
     monkeypatch.setattr(cp.shutil, "which", lambda name: None)
     assert cp.actions("steam", "220", {"profile": "Couch"}, CTX) == []
+
+
+def _local(tmp_path, **kw):
+    exe = tmp_path / "game" / "run.sh"
+    exe.parent.mkdir(exist_ok=True)
+    exe.write_text("")
+    exe.chmod(0o755)
+    return GameContext(title="G", folder=exe.parent, executable=kw.pop("executable", "run.sh"), **kw), exe
+
+
+def test_a_local_game_runs_its_program_once_per_player_in_a_quick_session(native, tmp_path):
+    context, exe = _local(tmp_path, args=("-w", "1"), env={"K": "v", "WINEPREFIX": "/host"})
+    [play] = cp.actions("local", "x", {"profile": "Couch", "players": "3"}, context)  # a profile cannot run a program
+    assert (play.id, play.label) == ("split-screen", "Play split-screen")
+    assert play.argv == [native, "--quick", "3", "--env", "K=v", "--cwd", str(exe.parent), "--", str(exe), "-w", "1"]
+
+
+def test_a_windows_local_game_goes_through_umu_with_its_runner_and_no_host_prefix(native, tmp_path, monkeypatch):
+    context, exe = _local(tmp_path, runner="GE-Proton", prefix=tmp_path / "host-prefix")
+    umu = tmp_path / "umu-run-link"
+    umu.symlink_to(native)  # any existing file: the real path is what CouchPlay is given
+    which = {"couchplay-gamemode": native, "umu-run": str(umu)}
+    monkeypatch.setattr(cp.shutil, "which", lambda name: which.get(name))
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
+    [play] = cp.actions("local", "x", {}, context)
+    assert play.argv == [native, "--quick", "2", "--env", "PROTONPATH=/runners/GE-Proton", "--env", "GAMEID=umu-0",
+                         "--cwd", str(exe.parent), "--", str(Path(native).resolve()), str(exe)]
+    assert "WINEPREFIX" not in " ".join(play.argv)
+    del which["umu-run"]
+    assert cp.actions("local", "x", {}, context) == []
+    which["umu-run"] = str(umu)
+
+    def missing(ref):
+        raise cp.LudexError("runner_not_found", ref)
+
+    monkeypatch.setattr(cp, "resolve_runner", missing)
+    assert cp.actions("local", "x", {}, context) == []
+
+
+def test_a_local_game_needs_an_executable_that_can_run(native, tmp_path):
+    assert cp.actions("local", "x", {}, _local(tmp_path, executable=None)[0]) == []
+    assert cp.actions("local", "x", {}, GameContext(title="G", folder=tmp_path, executable="missing.sh")) == []
+    context, exe = _local(tmp_path)
+    exe.chmod(0o644)  # a native program that cannot be executed
+    assert cp.actions("local", "x", {}, context) == []
+
+
+def test_a_windows_program_without_a_runner_is_not_offered(native, tmp_path):
+    exe = tmp_path / "Game.EXE"
+    exe.write_text("")
+    exe.chmod(0o755)
+    assert cp.actions("local", "x", {}, GameContext(title="G", folder=tmp_path, executable=str(exe))) == []
 
 
 def test_the_flatpak_is_used_when_the_command_is_missing(monkeypatch, tmp_path):
@@ -73,7 +126,7 @@ def test_ludex_loads_it_and_asks_for_its_settings(native, monkeypatch, tmp_path)
     monkeypatch.setenv("LUDEX_HOME", str(tmp_path))
     loaded, problems = load_providers([EntryPoint("couchplay", "ludex_couchplay:PLUGIN", "ludex.providers")])
     assert problems == {} and loaded["couchplay"].capabilities == ("actions",)
-    assert [a.id for a in loaded["couchplay"].actions("steam", "220", context=CTX)] == ["quick"]  # settings are read per call; none is set
+    assert [a.id for a in loaded["couchplay"].actions("steam", "220", context=CTX)] == ["split-screen"]  # settings are read per call; none is set
 
 
 def test_the_lan_action_is_an_opt_in_for_steam_games_with_a_profile(native):

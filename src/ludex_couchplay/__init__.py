@@ -1,10 +1,12 @@
-"""Offers "Play split-screen" on Steam and Heroic games, started through CouchPlay.
+"""Offers "Play split-screen" on every game CouchPlay can start, through CouchPlay.
 
-Two actions: "Play split-screen" starts a saved CouchPlay profile (its players, controllers and screens)
-with ``--game`` replacing the game of the players whose launcher matches, and is offered once the
-``profile`` setting is set; "Quick split-screen" starts a session without a profile (``--quick N``: new
-default players, controllers assigned automatically, nothing saved) and is always offered. CouchPlay is
-found as the ``couchplay-gamemode`` command, else as the Flatpak ``io.github.hikaps.couchplay``.
+The same button for a Steam, Heroic, Epic or local game. With the ``profile`` setting it starts that saved
+CouchPlay profile (its players, controllers and screens) with ``--game`` replacing the game of the players
+whose launcher matches; without one it starts a quick session (``--quick N``: new default players,
+controllers assigned automatically, nothing saved). A local game, one with no store launcher, only runs in a
+quick session: CouchPlay starts its program once per player (``--quick N -- PROGRAM``). With a profile set,
+"Quick split-screen" is also offered to skip the profile. CouchPlay is found as the ``couchplay-gamemode``
+command, else as the Flatpak ``io.github.hikaps.couchplay``.
 """
 from __future__ import annotations
 
@@ -14,7 +16,9 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ludex.errors import LudexError
 from ludex.plugins import ConfigField, GameAction, GameContext, Provider
+from ludex.runners import resolve_runner
 
 FLATPAK_ID = "io.github.hikaps.couchplay"
 
@@ -52,14 +56,53 @@ PLAYERS = ("2", "3", "4")
 LAN_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from ludex_couchplay.lan_session import main; sys.exit(main())"
 
 
+def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | None:
+    """What ``--quick N`` needs to run a local game once per player: ``(options, program argv, folder)``.
+
+    The game must have an executable set: a native one must be executable, a Windows one (``.exe``) needs a
+    runner and ``umu-run``, as in Ludex's own launch. The prefix is left out: each player gets its own default prefix in its own home.
+    """
+    if not context.executable:
+        return None
+    exe = Path(context.executable)
+    if not exe.is_absolute() and context.folder:
+        exe = context.folder / exe
+    if not exe.is_absolute() or not exe.is_file():
+        return None
+    if not context.runner and (exe.suffix.lower() == ".exe" or not os.access(exe, os.X_OK)):
+        return None  # a Windows program needs a runner; a native one must be executable
+    env = {k: v for k, v in context.env.items() if k != "WINEPREFIX"}
+    program = [str(exe)]
+    if context.runner:
+        umu = shutil.which("umu-run")
+        try:
+            env["PROTONPATH"] = str(resolve_runner(context.runner).path)
+        except LudexError:
+            return None
+        if umu is None:
+            return None
+        env.setdefault("GAMEID", "umu-0")
+        program = [os.path.realpath(umu), *program]
+    return [part for k, v in env.items() for part in ("--env", f"{k}={v}")], [*program, *context.args], exe.parent
+
+
 def actions(store: str, store_id: str, settings: Mapping[str, str], context: GameContext) -> Sequence[GameAction]:
+    start = command()
     game = game_argument(store, str(store_id))
-    start = command() if game else None
-    if start is None or game is None:
+    if start is None:
         return []
-    found = []
     profile = settings.get("profile", "").strip()
-    if profile and not profile.startswith("-") and "\0" not in profile:
+    profile = profile if profile and not profile.startswith("-") and "\0" not in profile else ""
+    players = settings.get("players", PLAYERS[0])
+    quick: list[str] | None = None
+    if players in PLAYERS:
+        if game:
+            quick = [*start, "--quick", players, "--game", game]
+        elif (local := local_program(context)) is not None:
+            options, program, folder = local
+            quick = [*start, "--quick", players, *options, "--cwd", str(folder), "--", *program]
+    found = []
+    if game and profile:
         found.append(GameAction("split-screen", "Play split-screen", [*start, "--profile", profile, "--start", "--game", game]))
         if store == "steam" and settings.get("lan") == "yes":
             where = [f"--game-dir={context.folder}"] if context.folder else []
@@ -69,18 +112,19 @@ def actions(store: str, store_id: str, settings: Mapping[str, str], context: Gam
                  "--profile", profile, "--app-id", str(store_id), *where, "--",
                  *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
             ))
-    players = settings.get("players", PLAYERS[0])
-    if players in PLAYERS:
-        found.append(GameAction("quick", f"Quick split-screen ({players} players)", [*start, "--quick", players, "--game", game]))
+        if quick:
+            found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
+    elif quick:
+        found.append(GameAction("split-screen", "Play split-screen", quick))
     return found
 
 
 PLUGIN = Provider(
     name="couchplay",
-    help="Play a Steam or Heroic game in split-screen with CouchPlay",
+    help="Play a game in split-screen with CouchPlay",
     config_fields=(),
     settings=(
-        ConfigField("profile", "CouchPlay profile for \"Play split-screen\" (leave empty to offer only the quick session)", optional=True),
+        ConfigField("profile", "CouchPlay profile for \"Play split-screen\" on Steam, Heroic and Epic games (leave empty for a quick session)", optional=True),
         ConfigField("players", "Players in a quick session", optional=True, kind="choice", choices=PLAYERS),
         ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork; needs the profile)", optional=True, kind="yes_no"),
     ),
