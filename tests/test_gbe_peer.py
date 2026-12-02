@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from ludex_lan.backends import Presence
-from ludex_lan.backends.gbe import peer as peer_mod
-from ludex_lan.backends.gbe import wire
-from ludex_lan.backends.gbe.peer import GbeBackend, _Peer
+from ludex_couchplay.lan.backends import Presence
+from ludex_couchplay.lan.backends.gbe import peer as peer_mod
+from ludex_couchplay.lan.backends.gbe import wire
+from ludex_couchplay.lan.backends.gbe.peer import GbeBackend, _Peer
 
 USER = 1 << 56 | 1 << 52
 

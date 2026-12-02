@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from ludex_lan import control
-from ludex_lan.control import ControlError, Invite, Peer, Roster
+from ludex_couchplay.lan import control
+from ludex_couchplay.lan.control import ControlError, Invite, Peer, Roster
 
 
 _hosts: list[tuple[socket.socket, threading.Thread, threading.Event]] = []

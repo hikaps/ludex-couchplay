@@ -8,9 +8,9 @@ import time
 
 import pytest
 
-from ludex_lan import agent as agent_module
-from ludex_lan.agent import INVITE_TTL_S, Agent
-from ludex_lan.backends import Presence
+from ludex_couchplay.lan import agent as agent_module
+from ludex_couchplay.lan.agent import INVITE_TTL_S, Agent
+from ludex_couchplay.lan.backends import Presence
 
 A = Presence("1", "A", "49520", "lobby:9", "10.0.0.1")
 B = Presence("2", "B", "49520", "", "10.0.0.1")

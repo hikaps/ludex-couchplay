@@ -1,5 +1,5 @@
 """Runs a CouchPlay session with gbe_fork LAN invites: gives each seat its own gbe identity, runs the
-``ludex_lan`` agent next to the session and stops it when CouchPlay exits.
+``ludex_couchplay.lan`` agent next to the session and stops it when CouchPlay exits.
 
 Started by the "Play split-screen with LAN invites" action (see ``ludex_couchplay.actions``).
 """
@@ -20,10 +20,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ludex_lan import identity
-from ludex_lan.agent import Agent
-from ludex_lan.backends.gbe.peer import GbeBackend
-from ludex_lan.backends.gbe.settings import set_user, user_ini
+from ludex_couchplay.lan import identity
+from ludex_couchplay.lan.agent import Agent
+from ludex_couchplay.lan.backends.gbe.peer import GbeBackend
+from ludex_couchplay.lan.backends.gbe.settings import set_user, user_ini
 
 FLATPAK_ID = "io.github.hikaps.couchplay"
 COUCHPLAY_COMMS = ("couchplay", "couchplay-gamem")  # /proc comm is cut at 15 characters

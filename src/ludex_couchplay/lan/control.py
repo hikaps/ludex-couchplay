@@ -1,4 +1,4 @@
-"""Client for the per-player control socket of the ludex-lan agent.
+"""Client for the per-player control socket of the couchplay-lan agent.
 
 The host listens on ``<control dir>/run-<pid>.sock``. One request is one newline-terminated line and gets one
 reply line. A dead host leaves its socket file behind, so the newest sockets are tried first and refused ones
@@ -104,7 +104,7 @@ def request(directory: Path, line: str, timeout: float = 1.0) -> str:
             return frame.decode().strip()
         except UnicodeDecodeError as error:
             raise ControlError(f"{path} sent a reply that is not UTF-8") from error
-    raise ControlError(f"no ludex-lan agent answers in {directory}")
+    raise ControlError(f"no couchplay-lan agent answers in {directory}")
 
 
 def invites(directory: Path) -> list[Invite]:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ludex_lan.panes import Rect, lookup, overlay_rect
+from ludex_couchplay.lan.panes import Rect, lookup, overlay_rect
 
 TWO = '{"event":"panes","panes":[{"player":"A","x":0,"y":0,"width":960,"height":1080},{"player":"B","x":960,"y":0,"width":960,"height":1080}]}'
 

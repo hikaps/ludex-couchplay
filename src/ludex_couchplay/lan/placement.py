@@ -14,7 +14,7 @@ from PySide6.QtDBus import QDBusConnection, QDBusInterface
 
 from .panes import Rect
 
-PLUGIN = "ludex-lan-overlay"
+PLUGIN = "couchplay-lan-overlay"
 
 
 
@@ -45,7 +45,7 @@ class Placement:
         if not scripting.isValid():
             return
         scripting.call("unloadScript", PLUGIN)  # one left behind by a crashed run
-        handle = tempfile.NamedTemporaryFile("w", suffix=".js", prefix="ludex-lan-", delete=False)
+        handle = tempfile.NamedTemporaryFile("w", suffix=".js", prefix="couchplay-lan-", delete=False)
         with handle:
             handle.write(script_source(caption, rect))
         self._path = Path(handle.name)

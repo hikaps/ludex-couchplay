@@ -1,9 +1,9 @@
-"""``ludex-lan-overlay``: shows LAN invites in one CouchPlay player's pane and answers them with the pad.
+"""``couchplay-lan-overlay``: shows LAN invites in one CouchPlay player's pane and answers them with the pad.
 
-Run one per player next to ``ludex-lan agent``. Holding LB + RB + Y answers a pending invite, or opens a
+Run one per player next to ``couchplay-lan agent``. Holding LB + RB + Y answers a pending invite, or opens a
 list of players to invite when none is pending:
 
-    ludex-lan-overlay --player couch2 --pane 1920,0,1920,1080
+    couchplay-lan-overlay --player couch2 --pane 1920,0,1920,1080
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ class Overlay:
         self._shown_pane: Rect | None = None  # the pane looked up for what is on screen
         self._lines = 0
         self._retry_at = 0.0
-        self._caption = f"ludex-lan invite {uuid.uuid4()}"
+        self._caption = f"couchplay-lan invite {uuid.uuid4()}"
         self._placement: Placement | None = None
         self._label = QLabel()
         self._label.setWindowTitle(self._caption)
@@ -77,7 +77,7 @@ class Overlay:
         if self._shown_pane is None:
             self._shown_pane = self._pane or panes.lookup(self._command, self._player)
             if self._shown_pane is None:
-                print("ludex-lan: CouchPlay reports no pane for this player; showing the overlay unplaced", file=sys.stderr)
+                print("couchplay-lan: CouchPlay reports no pane for this player; showing the overlay unplaced", file=sys.stderr)
         self._unplace()
         if self._shown_pane is None:
             self._label.resize(WIDTH, height)
@@ -86,7 +86,7 @@ class Overlay:
         self._label.resize(rect.width, rect.height)
         self._placement = Placement(self._caption, rect)
         if not self._placement.available:
-            print("ludex-lan: KWin scripting is unavailable; the overlay is not placed in the pane", file=sys.stderr)
+            print("couchplay-lan: KWin scripting is unavailable; the overlay is not placed in the pane", file=sys.stderr)
 
     def _unplace(self) -> None:
         if self._placement is not None:
@@ -157,18 +157,18 @@ class Overlay:
                     try:
                         sent = control.invite(self._dir, peer)
                     except control.ControlError as error:
-                        print(f"ludex-lan: {error}", file=sys.stderr)
+                        print(f"couchplay-lan: {error}", file=sys.stderr)
                         sent = False
                     self._apply(self._flow.on_invite_sent(peer, sent))
                 case Answer(invite, accept):
                     try:
                         control.answer(self._dir, invite, accept)
                     except control.ControlError as error:
-                        print(f"ludex-lan: {error}", file=sys.stderr)
+                        print(f"couchplay-lan: {error}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ludex-lan-overlay", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="couchplay-lan-overlay", description=__doc__.split("\n\n")[0])
     parser.add_argument("--player", required=True, help="CouchPlay player whose pad answers the invite")
     parser.add_argument(
         "--pane",
