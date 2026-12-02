@@ -73,10 +73,22 @@ def test_a_windows_local_game_goes_through_umu_with_its_runner_and_no_host_prefi
     which = {"couchplay-gamemode": native, "umu-run": str(umu)}
     monkeypatch.setattr(cp.shutil, "which", lambda name: which.get(name))
     monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
+    monkeypatch.setattr(cp.Path, "home", classmethod(lambda cls: tmp_path / "home"))
     [play] = cp.actions("local", "x", {}, context)
     assert play.argv == [native, "--quick", "2", "--env", "PROTONPATH=/runners/GE-Proton", "--env", "GAMEID=umu-0",
                          "--cwd", str(exe.parent), "--", str(Path(native).resolve()), str(exe)]
     assert "WINEPREFIX" not in " ".join(play.argv)
+    home_runner = tmp_path / "home" / "runners" / "GE-Proton"  # not visible in a player's sandbox, which has its own home
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": home_runner})())
+    [play] = cp.actions("local", "x", {}, context)
+    assert play.argv[3:7] == ["--mount", str(home_runner), "--env", f"PROTONPATH={home_runner}"]
+    (tmp_path / "var-home").mkdir()
+    (tmp_path / "link-home").symlink_to(tmp_path / "var-home")  # the home is spelled through a link, the runner is not
+    monkeypatch.setattr(cp.Path, "home", classmethod(lambda cls: tmp_path / "link-home"))
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": tmp_path / "var-home" / ref})())
+    [play] = cp.actions("local", "x", {}, context)
+    assert play.argv[3:5] == ["--mount", str(tmp_path / "var-home" / "GE-Proton")]
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
     del which["umu-run"]
     assert cp.actions("local", "x", {}, context) == []
     which["umu-run"] = str(umu)
