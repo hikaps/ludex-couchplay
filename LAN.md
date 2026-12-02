@@ -58,6 +58,8 @@ otherwise. The invited player only needs to be running the same game.
 
 ### Agent
 
+The commands live in the `ludex-couchplay` package, which imports `ludex` (the host, `ludex-core`) on load, so install that next to it (`pip install . ludex-core`); they need no running ludex.
+
 ```sh
 couchplay-lan agent --player "Player 1=76561198000000001" --player "Player 2=76561198000000002"
 ```
@@ -108,4 +110,4 @@ uv venv && uv pip install -e ".[test]" /path/to/ludex/packages/core
 ```
 
 The state machine (`flow.py`), the control-socket client (`control.py`), the agent and the gbe wire codec are tested
-without Qt or a game. The overlay needs PySide6: from a checkout, `pip install ".[overlay]"` (the agent alone, `pip install .`, needs no Qt).
+without Qt or a game. The overlay needs PySide6: from a checkout, `pip install ".[overlay]"` (the agent alone, `pip install . ludex-core`, needs no Qt).
