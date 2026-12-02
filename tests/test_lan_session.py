@@ -82,6 +82,24 @@ def test_seat_prefixes_are_those_of_the_game_under_any_steam_root(tmp_path):
     assert lan_session.seat_prefixes(tmp_path, "couch2", "49520") == sorted([shared.resolve(), other.resolve()])
 
 
+def test_a_game_run_through_umu_has_its_prefix_under_the_seats_games_folder(tmp_path):
+    umu = tmp_path / "player1/home/Games/umu/umu-49520"
+    (umu / "drive_c").mkdir(parents=True)
+    (tmp_path / "player1/home/Games/umu/umu-7").mkdir()
+    assert lan_session.seat_prefixes(tmp_path, "player1", "49520") == [umu.resolve()]
+
+
+def test_a_quick_session_has_the_seats_player1_to_playern(session, install):
+    pfx = install.players / "player2/home/Games/umu/umu-49520"
+    pfx.mkdir(parents=True)
+    assert lan_session.main(["--players", "2", "--app-id", "49520", "--", sys.executable, "-c", "pass"]) == 0
+    assert f"account_steamid={identity.steam_id('player2')}" in user_ini(pfx).read_text().splitlines()
+    assert not user_ini(session).exists()  # couch2 is not a seat of a quick session
+    for argv in (["--players", "5"], ["--players", "2", "--profile", "steam"]):
+        with pytest.raises(SystemExit):
+            lan_session.main([*argv, "--app-id", "49520", "--", "true"])
+
+
 def test_a_prefix_shared_with_the_host_is_not_a_seats_and_gets_no_identity(tmp_path):
     shared = tmp_path / "shared/compatdata/49520/pfx"
     shared.mkdir(parents=True)

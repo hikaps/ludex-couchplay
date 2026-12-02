@@ -56,12 +56,13 @@ PLAYERS = ("2", "3", "4")
 LAN_BOOT = "import sys; sys.path.insert(0, sys.argv.pop(1)); from ludex_couchplay.lan_session import main; sys.exit(main())"
 
 
-def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | None:
+def local_program(context: GameContext, game_id: str | None = None) -> tuple[list[str], list[str], Path] | None:
     """What ``--quick N`` needs to run a local game once per player: ``(options, program argv, folder)``.
 
     The game must have an executable set: a native one must be executable, a Windows one (``.exe``) needs a
     runner and ``umu-run``, as in Ludex's own launch. The prefix is left out: each player gets its own default prefix in its own home.
     A runner inside the home is mounted into each player's sandbox (``--mount``): it has a home of its own.
+    ``game_id`` forces the umu ``GAMEID``, which names the prefix (``Games/umu/<GAMEID>`` in the player's home).
     """
     if not context.executable:
         return None
@@ -86,7 +87,7 @@ def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | N
             mounts = ["--mount", str(runner)]
         if umu is None:
             return None
-        env.setdefault("GAMEID", "umu-0")
+        env["GAMEID"] = game_id or env.get("GAMEID", "umu-0")
         program = [os.path.realpath(umu), *program]
     return [*mounts, *(part for k, v in env.items() for part in ("--env", f"{k}={v}"))], [*program, *context.args], exe.parent
 
@@ -109,18 +110,28 @@ def actions(store: str, store_id: str, settings: Mapping[str, str], context: Gam
     found = []
     if game and profile:
         found.append(GameAction("split-screen", "Play split-screen", [*start, "--profile", profile, "--start", "--game", game]))
-        if store == "steam" and settings.get("lan") == "yes":
-            where = [f"--game-dir={context.folder}"] if context.folder else []
-            found.append(GameAction(
-                "split-screen-lan", "Play split-screen with LAN invites",
-                [sys.executable, "-P", "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
-                 "--profile", profile, "--app-id", str(store_id), *where, "--",
-                 *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
-            ))
-        if quick:
-            found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
     elif quick:
         found.append(GameAction("split-screen", "Play split-screen", quick))
+    if game and store == "steam" and settings.get("lan") == "yes":
+        boot = [sys.executable, "-P", "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1])]
+        where = [f"--game-dir={context.folder}"] if context.folder else []
+        # A game patched with gbe_fork needs no Steam: run its program in each seat of a quick session, as a local
+        # game. Without a program set, start Steam in the seats of the profile (they must be signed in).
+        if players in PLAYERS and (local := local_program(context, f"umu-{store_id}")) is not None:
+            options, program, folder = local
+            found.append(GameAction(
+                "split-screen-lan", "Play split-screen with LAN invites",
+                [*boot, "--players", players, "--app-id", str(store_id), *where, "--",
+                 *start, "--quick", players, "--exit-after-session", *options, "--cwd", str(folder), "--", *program],
+            ))
+        elif profile:
+            found.append(GameAction(
+                "split-screen-lan", "Play split-screen with LAN invites",
+                [*boot, "--profile", profile, "--app-id", str(store_id), *where, "--",
+                 *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
+            ))
+    if game and profile and quick:
+        found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
     return found
 
 
@@ -131,7 +142,7 @@ PLUGIN = Provider(
     settings=(
         ConfigField("profile", "CouchPlay profile for \"Play split-screen\" on Steam, Heroic and Epic games (leave empty for a quick session)", optional=True),
         ConfigField("players", "Players in a quick session", optional=True, kind="choice", choices=PLAYERS),
-        ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork; needs the profile)", optional=True, kind="yes_no"),
+        ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork; runs the game's program without Steam, else needs the profile)", optional=True, kind="yes_no"),
     ),
     actions=actions,
 )

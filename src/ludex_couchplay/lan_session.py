@@ -124,12 +124,15 @@ def profile_players(install: Install, profile: str) -> list[str]:
 def seat_prefixes(storage: Path, player: str, app_id: str) -> list[Path]:
     """The Wine prefixes of a game that belong to one player: those under the player's CouchPlay home.
 
+    Either the prefix of a game run through ``umu-run`` (``Games/umu/umu-<id>``) or one of Steam's ``compatdata``.
+
     A prefix that resolves outside it (a link to the library shared with the host's Steam) is every player's, so
     writing one identity there would give all seats the same one.
     """
     home = (storage / player / "home").resolve()
     roots = (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".var/app/com.valvesoftware.Steam/.steam/steam")
     found = [
+        home / f"Games/umu/umu-{app_id}",  # the prefix umu-run makes for GAMEID umu-<id>, a game run without Steam
         *home.glob(f".couchplay/steam-libs/*/steamapps/compatdata/{app_id}/pfx"),
         *(home / root / f"steamapps/compatdata/{app_id}/pfx" for root in roots),
     ]
@@ -244,7 +247,9 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ludex-couchplay-lan", description=__doc__)
-    parser.add_argument("--profile", required=True)
+    seats = parser.add_mutually_exclusive_group(required=True)
+    seats.add_argument("--profile", help="the seats of this saved CouchPlay profile")
+    seats.add_argument("--players", type=int, choices=range(2, 5), help="the seats of a quick session: player1..playerN")
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--game-dir", type=Path, help="the folder the game is installed in, as Ludex reports it")
     parser.add_argument("couchplay", nargs=argparse.REMAINDER, help="after --: the CouchPlay command to run")
@@ -255,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     if not couchplay:
         parser.error("the CouchPlay command is missing")
     install = install_for(couchplay)
-    players = profile_players(install, args.profile)
+    players = [f"player{n}" for n in range(1, args.players + 1)] if args.players else profile_players(install, args.profile)
     if not players:
         print(f"ludex-couchplay: CouchPlay profile '{args.profile}' not found or has no players", file=sys.stderr)
         return 2
