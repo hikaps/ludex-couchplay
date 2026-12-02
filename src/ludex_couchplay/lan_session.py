@@ -192,9 +192,10 @@ def launch_lock() -> Iterator[bool]:
 
 
 def gbe_patched(folder: Path | None) -> bool | None:
-    """Whether the game's ``steam_api`` DLL was replaced (``ludex patches`` keeps the original as ``.bak``).
+    """Whether the game's ``steam_api`` DLL was replaced (``ludex patches`` keeps the original as ``.bak``, other
+    tools as ``<name>_o.dll``).
 
-    A DLL that equals its ``.bak`` was restored, so it counts as unpatched. None: the game's folder is unknown.
+    A DLL that equals its backup was restored, so it counts as unpatched. None: the game's folder is unknown.
     """
     if folder is None:
         return None
@@ -203,10 +204,20 @@ def gbe_patched(folder: Path | None) -> bool | None:
         for name in names:
             if name.lower() in ("steam_api.dll", "steam_api64.dll"):
                 dll = Path(directory, name)
-                backup = dll.with_name(name + ".bak")
-                with contextlib.suppress(OSError):
-                    patched = patched or (backup.is_file() and not filecmp.cmp(dll, backup, shallow=False))
+                for backup in (dll.with_name(name + ".bak"), dll.with_name(dll.stem + "_o.dll")):
+                    with contextlib.suppress(OSError):
+                        patched = patched or (backup.is_file() and not filecmp.cmp(dll, backup, shallow=False))
     return patched
+
+
+def shared_identity(folder: Path | None) -> Path | None:
+    """A ``steam_settings/configs.user.ini`` in the game's folder: gbe reads it before the seat's own identity, so
+    every seat would announce the same player."""
+    if folder is not None:
+        for directory, _, names in os.walk(folder):
+            if Path(directory).name == "steam_settings" and "configs.user.ini" in names:
+                return Path(directory, "configs.user.ini")
+    return None
 
 
 def _report(message: str) -> None:
@@ -293,4 +304,6 @@ def main(argv: list[str] | None = None) -> int:
             _report(f"warning: Ludex did not report where app {args.app_id} is installed, so whether it runs gbe_fork is unknown")
         elif not patched:
             _report(f'warning: app {args.app_id} does not run gbe_fork, so LAN invites will find no players. Patch it first: ludex patches patch --directory "{args.game_dir}" gbe_fork --app-id {args.app_id}')
+        if (shared := shared_identity(args.game_dir)) is not None:
+            _report(f"warning: {shared} overrides the seats' identities, so every seat would be the same player. Rename or delete it")
         return asyncio.run(_session(players, ids, couchplay))

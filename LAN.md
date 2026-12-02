@@ -41,6 +41,13 @@ account_name=Player 1
 account_steamid=76561198000000001
 ```
 
+A `configs.user.ini` in the game's own `steam_settings` folder is read first and is the same for every seat, so the
+seats would announce one player. `couchplay-lan` warns when it finds one; rename or delete it (some repacks ship it).
+
+The game runs through Proton, which can fail on its own: with GE-Proton's newer DXVK, Direct3D 9 games such as
+Borderlands 2 and Don't Starve Together abort at start (`_wassert … sm3_parser.h` in the Proton log). Setting
+`PROTON_USE_WINED3D=1` in the game's env (`ludex game set GAME --env PROTON_USE_WINED3D=1`) or an older runner avoids it.
+
 Without it gbe makes up a random id and the agent cannot tell which player the game belongs to. ludex-couchplay's
 "Play split-screen with LAN invites" writes it into each CouchPlay seat's prefix (see the README); standalone, write it
 yourself. Games on an
