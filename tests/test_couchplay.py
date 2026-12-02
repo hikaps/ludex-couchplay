@@ -152,3 +152,21 @@ def test_the_lan_action_is_an_opt_in_for_steam_games_with_a_profile(native):
     assert unknown.argv[5:10] == ["--profile", "Couch", "--app-id", "220", "--"]
     for store, settings in (("steam", {"profile": "Couch", "lan": "no"}), ("steam", {"lan": "yes"}), ("heroic", {"profile": "Couch", "lan": "yes"})):
         assert "split-screen-lan" not in [a.id for a in cp.actions(store, "220", settings, CTX)]
+
+
+def test_a_steam_game_with_a_program_runs_without_steam_in_a_quick_session_for_lan_invites(native, tmp_path, monkeypatch):
+    context, exe = _local(tmp_path, runner="GE-Proton", env={"GAMEID": "umu-other"})
+    umu = tmp_path / "umu-run"
+    umu.write_text("")
+    which = {"couchplay-gamemode": native, "umu-run": str(umu)}
+    monkeypatch.setattr(cp.shutil, "which", lambda name: which.get(name))
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
+    play, lan = cp.actions("steam", "49520", {"lan": "yes", "players": "3"}, context)  # no profile needed
+    assert (play.id, lan.id) == ("split-screen", "split-screen-lan")
+    assert lan.argv[5:10] == ["--players", "3", "--app-id", "49520", f"--game-dir={context.folder}"]
+    session = lan.argv[lan.argv.index("--") + 1 :]
+    assert session[:4] == [native, "--quick", "3", "--exit-after-session"]
+    assert "GAMEID=umu-49520" in session and "GAMEID=umu-other" not in session  # the seat's prefix path depends on it
+    assert session[-2:] == [str(umu.resolve()), str(exe)]
+    [no_program] = [a for a in cp.actions("steam", "49520", {"lan": "yes", "profile": "Couch"}, CTX) if a.id == "split-screen-lan"]
+    assert no_program.argv[5:7] == ["--profile", "Couch"]  # nothing to run without Steam: the profile's seats start Steam

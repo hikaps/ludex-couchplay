@@ -82,6 +82,24 @@ def test_seat_prefixes_are_those_of_the_game_under_any_steam_root(tmp_path):
     assert lan_session.seat_prefixes(tmp_path, "couch2", "49520") == sorted([shared.resolve(), other.resolve()])
 
 
+def test_a_game_run_through_umu_has_its_prefix_under_the_seats_games_folder(tmp_path):
+    umu = tmp_path / "player1/home/Games/umu/umu-49520"
+    (umu / "drive_c").mkdir(parents=True)
+    (tmp_path / "player1/home/Games/umu/umu-7").mkdir()
+    assert lan_session.seat_prefixes(tmp_path, "player1", "49520") == [umu.resolve()]
+
+
+def test_a_quick_session_has_the_seats_player1_to_playern(session, install):
+    pfx = install.players / "player2/home/Games/umu/umu-49520"
+    pfx.mkdir(parents=True)
+    assert lan_session.main(["--players", "2", "--app-id", "49520", "--", sys.executable, "-c", "pass"]) == 0
+    assert f"account_steamid={identity.steam_id('player2')}" in user_ini(pfx).read_text().splitlines()
+    assert not user_ini(session).exists()  # couch2 is not a seat of a quick session
+    for argv in (["--players", "5"], ["--players", "2", "--profile", "steam"]):
+        with pytest.raises(SystemExit):
+            lan_session.main([*argv, "--app-id", "49520", "--", "true"])
+
+
 def test_a_prefix_shared_with_the_host_is_not_a_seats_and_gets_no_identity(tmp_path):
     shared = tmp_path / "shared/compatdata/49520/pfx"
     shared.mkdir(parents=True)
@@ -145,6 +163,14 @@ def test_a_64_bit_dll_counts_and_an_unknown_folder_is_unknown(tmp_path):
     (tmp_path / "steam_api64.dll.bak").write_bytes(b"original")
     assert lan_session.gbe_patched(tmp_path) is True
     assert lan_session.gbe_patched(None) is None
+
+
+def test_a_dll_kept_as_name_o_dll_by_another_patcher_counts(tmp_path):
+    (tmp_path / "steam_api64.dll").write_bytes(b"gbe")
+    (tmp_path / "steam_api64_o.dll").write_bytes(b"original")
+    assert lan_session.gbe_patched(tmp_path) is True
+    (tmp_path / "steam_api64.dll").write_bytes(b"original")
+    assert lan_session.gbe_patched(tmp_path) is False
 
 
 def test_main_warns_but_still_starts_when_the_game_is_not_patched(session, monkeypatch, capsys):
@@ -238,3 +264,13 @@ def test_set_user_does_not_follow_a_symlink_or_split_on_unicode_separators(tmp_p
     plain.write_text("[main]\nnote=a\u2028b\n")
     set_user(plain, "couch2", 5)
     assert "note=a\u2028b\n" in plain.read_text()
+
+
+def test_a_user_ini_in_the_games_steam_settings_is_found_because_it_overrides_the_seats(tmp_path):
+    assert lan_session.shared_identity(tmp_path) is None and lan_session.shared_identity(None) is None
+    settings = tmp_path / "bin64/steam_settings"
+    settings.mkdir(parents=True)
+    (settings / "configs.app.ini").write_text("")
+    assert lan_session.shared_identity(tmp_path) is None
+    (settings / "configs.user.ini").write_text("")
+    assert lan_session.shared_identity(tmp_path) == settings / "configs.user.ini"
