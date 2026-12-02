@@ -61,6 +61,7 @@ def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | N
 
     The game must have an executable set: a native one must be executable, a Windows one (``.exe``) needs a
     runner and ``umu-run``, as in Ludex's own launch. The prefix is left out: each player gets its own default prefix in its own home.
+    A runner inside the home is mounted into each player's sandbox (``--mount``): it has a home of its own.
     """
     if not context.executable:
         return None
@@ -73,17 +74,21 @@ def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | N
         return None  # a Windows program needs a runner; a native one must be executable
     env = {k: v for k, v in context.env.items() if k != "WINEPREFIX"}
     program = [str(exe)]
+    mounts: list[str] = []
     if context.runner:
         umu = shutil.which("umu-run")
         try:
-            env["PROTONPATH"] = str(resolve_runner(context.runner).path)
+            runner = resolve_runner(context.runner).path
         except LudexError:
             return None
+        env["PROTONPATH"] = str(runner)
+        if runner.is_relative_to(Path.home()):
+            mounts = ["--mount", str(runner)]
         if umu is None:
             return None
         env.setdefault("GAMEID", "umu-0")
         program = [os.path.realpath(umu), *program]
-    return [part for k, v in env.items() for part in ("--env", f"{k}={v}")], [*program, *context.args], exe.parent
+    return [*mounts, *(part for k, v in env.items() for part in ("--env", f"{k}={v}"))], [*program, *context.args], exe.parent
 
 
 def actions(store: str, store_id: str, settings: Mapping[str, str], context: GameContext) -> Sequence[GameAction]:
