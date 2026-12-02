@@ -141,7 +141,7 @@ def test_ludex_loads_it_and_asks_for_its_settings(native, monkeypatch, tmp_path)
     assert [a.id for a in loaded["couchplay"].actions("steam", "220", context=CTX)] == ["split-screen"]  # settings are read per call; none is set
 
 
-def test_the_lan_action_is_an_opt_in_for_steam_games_with_a_profile(native):
+def test_the_lan_action_is_an_opt_in_for_steam_games(native):
     ids = [a.id for a in cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, CTX)]
     assert ids == ["split-screen", "split-screen-lan", "quick"]
     lan = cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, GameContext(title="Game", folder=Path("/games/-Game")))[1]
@@ -150,5 +150,13 @@ def test_the_lan_action_is_an_opt_in_for_steam_games_with_a_profile(native):
     assert lan.argv[11:] == [native, "--profile", "Couch", "--start", "--exit-after-session", "--game", "steam:220"]
     unknown = cp.actions("steam", "220", {"profile": "Couch", "lan": "yes"}, CTX)[1]  # Ludex does not know the folder
     assert unknown.argv[5:10] == ["--profile", "Couch", "--app-id", "220", "--"]
-    for store, settings in (("steam", {"profile": "Couch", "lan": "no"}), ("steam", {"lan": "yes"}), ("heroic", {"profile": "Couch", "lan": "yes"})):
+    for store, settings in (("steam", {"profile": "Couch", "lan": "no"}), ("steam", {"lan": "no"}), ("heroic", {"profile": "Couch", "lan": "yes"}),
+                            ("steam", {"lan": "yes", "players": "9"})):
         assert "split-screen-lan" not in [a.id for a in cp.actions(store, "220", settings, CTX)]
+
+
+def test_without_a_profile_the_lan_action_starts_a_quick_session_for_player1_to_playern(native):
+    play, lan = cp.actions("steam", "220", {"lan": "yes", "players": "3"}, GameContext(title="Game", folder=Path("/games/G")))
+    assert (play.id, lan.id) == ("split-screen", "split-screen-lan")
+    assert lan.argv[5:12] == ["--players", "3", "--app-id", "220", "--game-dir=/games/G", "--", native]
+    assert lan.argv[12:] == ["--quick", "3", "--exit-after-session", "--game", "steam:220"]

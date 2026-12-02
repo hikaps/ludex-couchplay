@@ -244,7 +244,9 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ludex-couchplay-lan", description=__doc__)
-    parser.add_argument("--profile", required=True)
+    seats = parser.add_mutually_exclusive_group(required=True)
+    seats.add_argument("--profile", help="the seats of this saved CouchPlay profile")
+    seats.add_argument("--players", type=int, choices=range(2, 5), help="the seats of a quick session: player1..playerN")
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--game-dir", type=Path, help="the folder the game is installed in, as Ludex reports it")
     parser.add_argument("couchplay", nargs=argparse.REMAINDER, help="after --: the CouchPlay command to run")
@@ -255,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     if not couchplay:
         parser.error("the CouchPlay command is missing")
     install = install_for(couchplay)
-    players = profile_players(install, args.profile)
+    players = [f"player{n}" for n in range(1, args.players + 1)] if args.players else profile_players(install, args.profile)
     if not players:
         print(f"ludex-couchplay: CouchPlay profile '{args.profile}' not found or has no players", file=sys.stderr)
         return 2

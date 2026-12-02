@@ -109,18 +109,21 @@ def actions(store: str, store_id: str, settings: Mapping[str, str], context: Gam
     found = []
     if game and profile:
         found.append(GameAction("split-screen", "Play split-screen", [*start, "--profile", profile, "--start", "--game", game]))
-        if store == "steam" and settings.get("lan") == "yes":
+    elif quick:
+        found.append(GameAction("split-screen", "Play split-screen", quick))
+    if game and store == "steam" and settings.get("lan") == "yes":
+        # The seats are the profile's, else a quick session's player1..playerN.
+        seats = ["--profile", profile] if profile else ["--players", players] if players in PLAYERS else None
+        if seats:
+            session = [*start, "--profile", profile, "--start"] if profile else [*start, "--quick", players]
             where = [f"--game-dir={context.folder}"] if context.folder else []
             found.append(GameAction(
                 "split-screen-lan", "Play split-screen with LAN invites",
                 [sys.executable, "-P", "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
-                 "--profile", profile, "--app-id", str(store_id), *where, "--",
-                 *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
+                 *seats, "--app-id", str(store_id), *where, "--", *session, "--exit-after-session", "--game", game],
             ))
-        if quick:
-            found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
-    elif quick:
-        found.append(GameAction("split-screen", "Play split-screen", quick))
+    if game and profile and quick:
+        found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
     return found
 
 
@@ -131,7 +134,7 @@ PLUGIN = Provider(
     settings=(
         ConfigField("profile", "CouchPlay profile for \"Play split-screen\" on Steam, Heroic and Epic games (leave empty for a quick session)", optional=True),
         ConfigField("players", "Players in a quick session", optional=True, kind="choice", choices=PLAYERS),
-        ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork; needs the profile)", optional=True, kind="yes_no"),
+        ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork)", optional=True, kind="yes_no"),
     ),
     actions=actions,
 )

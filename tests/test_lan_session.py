@@ -114,6 +114,18 @@ def test_main_writes_each_seats_identity_and_returns_the_sessions_exit_code(sess
     assert lan_session.main(["--profile", "nope", "--app-id", "1", "--", "true"]) == 2
 
 
+def test_a_quick_session_has_the_seats_player1_to_playern(session, install):
+    pfx = install.players / "player2/home/.couchplay/steam-libs/1/steamapps/compatdata/49520/pfx"
+    pfx.mkdir(parents=True)
+    assert lan_session.main(["--players", "2", "--app-id", "49520", "--", sys.executable, "-c", "pass"]) == 0
+    assert f"account_steamid={identity.steam_id('player2')}" in user_ini(pfx).read_text().splitlines()
+    assert not user_ini(session).exists()  # couch2 is not a seat of a quick session
+    with pytest.raises(SystemExit):
+        lan_session.main(["--players", "5", "--app-id", "49520", "--", "true"])
+    with pytest.raises(SystemExit):
+        lan_session.main(["--players", "2", "--profile", "steam", "--app-id", "49520", "--", "true"])
+
+
 def test_main_does_not_start_while_couchplay_is_open_because_it_would_only_forward_the_launch(session, monkeypatch):
     monkeypatch.setattr(lan_session, "couchplay_running", lambda: True)
     assert lan_session.main(["--profile", "steam", "--app-id", "49520", "--", "true"]) == 2
