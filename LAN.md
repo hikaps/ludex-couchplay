@@ -1,4 +1,4 @@
-# LAN invites (`ludex_lan`)
+# LAN invites (`ludex_couchplay.lan`)
 
 Companion to [ludex](https://github.com/hikaps/ludex) for LAN co-op of Windows games under Proton, on one PC or
 several. A small **agent** watches the LAN for players and routes invites; a controller **overlay** shows the accept
@@ -23,7 +23,7 @@ An invite is only handed to the game after the player accepts in the overlay.
 
 ### gbe
 
-ludex-lan does not patch or launch games. `ludex patches` comes from the separate
+couchplay-lan does not patch or launch games. `ludex patches` comes from the separate
 [ludex-patches](https://github.com/hikaps/ludex-patches) plugin (`ludex plugin add ludex-patches`). A game takes part
 once it runs with gbe_fork's `steam_api(64).dll`:
 
@@ -59,7 +59,7 @@ otherwise. The invited player only needs to be running the same game.
 ### Agent
 
 ```sh
-ludex-lan agent --player "Player 1=76561198000000001" --player "Player 2=76561198000000002"
+couchplay-lan agent --player "Player 1=76561198000000001" --player "Player 2=76561198000000002"
 ```
 
 One control socket per local player. `STEAMID` is that player's `account_steamid`; without `=STEAMID` the agent derives
@@ -71,7 +71,7 @@ Firewall: allow UDP and TCP 47584-47593 (gbe) and TCP 47600 (agents).
 
 ## Invite overlay
 
-`ludex-lan-overlay` lets one CouchPlay player answer invites and invite other players with the controller alone.
+`couchplay-lan-overlay` lets one CouchPlay player answer invites and invite other players with the controller alone.
 It shows its notices and lists in that player's pane.
 
 The overlay waits for the player to hold LB + RB + Y for about 600 ms. CouchPlay then hands that player's pad to
@@ -86,13 +86,13 @@ the overlay (`couchplay pad capture --wait-chord`), so the game sees no input. W
 Doing nothing for 20 s gives the pad back; a pending invite stays pending.
 
 ```sh
-ludex-lan-overlay --player "Player 2" --pane 1920,0,1920,1080
+couchplay-lan-overlay --player "Player 2" --pane 1920,0,1920,1080
 ```
 
 - `--player`: the CouchPlay player name whose controller answers. It also selects the agent's control socket.
 - `--pane`: `X,Y,WIDTH,HEIGHT` of that player's pane (default: asked of `couchplay pad panes`). The overlay is placed
   in its top-left corner with a KWin script, so it needs KDE Plasma.
-- `--control-dir`: the agent's control directory for that player (default: `$XDG_RUNTIME_DIR/ludex-lan/<player>`;
+- `--control-dir`: the agent's control directory for that player (default: `$XDG_RUNTIME_DIR/couchplay-lan/<player>`;
   `LUDEX_LAN_CONTROL_DIR` sets a base folder in which each player gets its own `<player>` folder).
 - `--couchplay`: command that runs CouchPlay. Default: `couchplay`, else `flatpak run --die-with-parent
   io.github.hikaps.couchplay`.

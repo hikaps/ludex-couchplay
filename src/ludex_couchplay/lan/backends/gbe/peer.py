@@ -42,7 +42,7 @@ class GbeBackend:
     name = "gbe"
 
     def __init__(self) -> None:
-        self.agent_id = identity.steam_id("ludex-lan-agent")
+        self.agent_id = identity.steam_id("couchplay-lan-agent")
         self._peers: dict[int, _Peer] = {}
         self._friends: dict[int, wire.Friend] = {}
         self._streams: dict[tuple[str, int], asyncio.StreamWriter] = {}

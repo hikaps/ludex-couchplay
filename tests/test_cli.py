@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from ludex_lan import identity
-from ludex_lan.cli import main, parse_player
+from ludex_couchplay.lan import identity
+from ludex_couchplay.lan.cli import main, parse_player
 
 
 def test_a_player_with_an_id_keeps_it():
@@ -32,7 +32,7 @@ def test_the_control_dir_override_is_a_base_with_one_folder_per_player(monkeypat
 def test_the_fallback_control_dir_is_per_user(monkeypatch):
     monkeypatch.delenv("LUDEX_LAN_CONTROL_DIR", raising=False)
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
-    assert identity.control_dir("a") == Path(f"/tmp/ludex-lan-{os.getuid()}") / "a"
+    assert identity.control_dir("a") == Path(f"/tmp/couchplay-lan-{os.getuid()}") / "a"
 
 
 def test_an_explicit_id_is_stored_canonically():

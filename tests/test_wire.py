@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from ludex_lan.backends.gbe import wire
-from ludex_lan.backends.gbe.wire import LOBBY_CONNECT_APPID, varint
+from ludex_couchplay.lan.backends.gbe import wire
+from ludex_couchplay.lan.backends.gbe.wire import LOBBY_CONNECT_APPID, varint
 
 
 def test_a_lobby_invite_has_the_bytes_gbe_expects():
@@ -70,8 +70,8 @@ def test_a_varint_outside_unsigned_64_bits_is_refused_instead_of_looping(bad):
 
 
 def test_an_invite_with_an_id_that_does_not_fit_is_not_delivered():
-    from ludex_lan.backends import Presence
-    from ludex_lan.backends.gbe.peer import GbeBackend
+    from ludex_couchplay.lan.backends import Presence
+    from ludex_couchplay.lan.backends.gbe.peer import GbeBackend
 
     backend = GbeBackend()
     backend._udp = object()  # never reached: the ids are rejected before anything is sent

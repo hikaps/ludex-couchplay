@@ -1,4 +1,4 @@
-"""The ludex-lan agent: answers each local player's overlay and carries invites between PCs.
+"""The couchplay-lan agent: answers each local player's overlay and carries invites between PCs.
 
 An overlay asks over a per-player unix socket (see ``control``). An invite for a player on another PC travels
 agent to agent over TCP ``AGENT_PORT``; it reaches the game only after the invited player accepts, and then

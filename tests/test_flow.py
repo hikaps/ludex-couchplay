@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from ludex_lan.control import Invite, Peer, Roster
-from ludex_lan.flow import (
+from ludex_couchplay.lan.control import Invite, Peer, Roster
+from ludex_couchplay.lan.flow import (
     CHOICE_TIMEOUT_MS,
     TOAST_MS,
     Answer,

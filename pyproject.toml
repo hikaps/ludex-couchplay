@@ -17,14 +17,14 @@ test = ["pytest>=8"]
 overlay = ["PySide6-Essentials==6.12.0"]  # only the controller overlay needs Qt; the agent is stdlib
 
 [project.scripts]
-ludex-lan = "ludex_lan.cli:main"
-ludex-lan-overlay = "ludex_lan.overlay:main"
+couchplay-lan = "ludex_couchplay.lan.cli:main"
+couchplay-lan-overlay = "ludex_couchplay.lan.overlay:main"
 
 [project.entry-points."ludex.providers"]
 couchplay = "ludex_couchplay:PLUGIN"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ludex_couchplay", "src/ludex_lan"]
+packages = ["src/ludex_couchplay"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

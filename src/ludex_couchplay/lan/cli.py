@@ -1,4 +1,4 @@
-"""``ludex-lan``: run the invite agent."""
+"""``couchplay-lan``: run the invite agent."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def parse_player(value: str) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ludex-lan", description=__doc__)
+    parser = argparse.ArgumentParser(prog="couchplay-lan", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("agent", help="answer the overlays and carry invites between PCs")
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         asyncio.run(_serve(Agent(BACKENDS[args.backend](), list(ids), ids.__getitem__)))
     except OSError as error:
-        print(f"ludex-lan: {error}", file=sys.stderr)
+        print(f"couchplay-lan: {error}", file=sys.stderr)
         return 1
     return 0
 

@@ -9,8 +9,8 @@ import pytest
 
 from ludex_couchplay import lan_session
 from ludex_couchplay.lan_session import Install
-from ludex_lan import identity
-from ludex_lan.backends.gbe.settings import set_user, user_ini
+from ludex_couchplay.lan import identity
+from ludex_couchplay.lan.backends.gbe.settings import set_user, user_ini
 
 
 def test_set_user_replaces_the_identity_and_keeps_everything_else(tmp_path):

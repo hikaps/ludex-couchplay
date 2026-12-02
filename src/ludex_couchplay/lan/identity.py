@@ -30,5 +30,5 @@ def control_dir(player: str) -> Path:
         return Path(override) / player
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime:
-        return Path(runtime) / "ludex-lan" / player
-    return Path(f"/tmp/ludex-lan-{os.getuid()}") / player
+        return Path(runtime) / "couchplay-lan" / player
+    return Path(f"/tmp/couchplay-lan-{os.getuid()}") / player
