@@ -82,7 +82,7 @@ def local_program(context: GameContext) -> tuple[list[str], list[str], Path] | N
         except LudexError:
             return None
         env["PROTONPATH"] = str(runner)
-        if runner.is_relative_to(Path.home()):
+        if runner.resolve().is_relative_to(Path.home().resolve()):  # /home may be a link to /var/home
             mounts = ["--mount", str(runner)]
         if umu is None:
             return None

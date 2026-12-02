@@ -82,6 +82,12 @@ def test_a_windows_local_game_goes_through_umu_with_its_runner_and_no_host_prefi
     monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": home_runner})())
     [play] = cp.actions("local", "x", {}, context)
     assert play.argv[3:7] == ["--mount", str(home_runner), "--env", f"PROTONPATH={home_runner}"]
+    (tmp_path / "var-home").mkdir()
+    (tmp_path / "link-home").symlink_to(tmp_path / "var-home")  # the home is spelled through a link, the runner is not
+    monkeypatch.setattr(cp.Path, "home", classmethod(lambda cls: tmp_path / "link-home"))
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": tmp_path / "var-home" / ref})())
+    [play] = cp.actions("local", "x", {}, context)
+    assert play.argv[3:5] == ["--mount", str(tmp_path / "var-home" / "GE-Proton")]
     monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
     del which["umu-run"]
     assert cp.actions("local", "x", {}, context) == []
