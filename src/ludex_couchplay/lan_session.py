@@ -1,7 +1,9 @@
-"""Runs a CouchPlay session with gbe_fork LAN invites: gives each seat its own gbe identity, runs the
-``ludex_couchplay.lan`` agent next to the session and stops it when CouchPlay exits.
+"""Runs a CouchPlay session whose seats are different LAN players: gives each seat its own emulator identity and,
+for gbe_fork (Steam) games, runs the ``ludex_couchplay.lan`` agent next to the session. It stops the agent when
+CouchPlay exits.
 
-Started by the "Play split-screen with LAN invites" action (see ``ludex_couchplay.actions``).
+Started by the "Play split-screen with LAN invites" and "...with separate Epic players" actions (see
+``ludex_couchplay.actions``).
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from ludex_couchplay.lan import identity
 from ludex_couchplay.lan.agent import Agent
 from ludex_couchplay.lan.backends.gbe.peer import GbeBackend
 from ludex_couchplay.lan.backends.gbe.settings import set_user, user_ini
+from ludex_couchplay.lan.backends.nemirtingas import settings as epic
 
 FLATPAK_ID = "io.github.hikaps.couchplay"
 COUCHPLAY_COMMS = ("couchplay", "couchplay-gamem")  # /proc comm is cut at 15 characters
@@ -224,14 +227,16 @@ def _report(message: str) -> None:
     print(message, flush=True)
 
 
-async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]) -> int:
-    agent = asyncio.ensure_future(Agent(GbeBackend(), players, ids.__getitem__).serve())
+async def _session(players: list[str], ids: dict[str, str], couchplay: list[str], serve: bool = True) -> int:
+    """Run CouchPlay; with ``serve`` the LAN agent runs next to it (only the gbe backend has one)."""
+    agent = asyncio.ensure_future(Agent(GbeBackend(), players, ids.__getitem__).serve()) if serve else None
 
     def stopped(task: asyncio.Future[None]) -> None:
         if not task.cancelled() and task.exception() is not None:
             print(f"LAN agent stopped: {task.exception()}", file=sys.stderr, flush=True)
 
-    agent.add_done_callback(stopped)
+    if agent is not None:
+        agent.add_done_callback(stopped)
     started: list[asyncio.subprocess.Process] = []
     early: list[bool] = []
 
@@ -251,9 +256,32 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
             stop_couchplay(process)
         return await process.wait()
     finally:
-        agent.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await agent
+        if agent is not None:
+            agent.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await agent
+
+
+def _seed_epic(storage: Path, players: list[str], game: Path) -> None:
+    """Give each seat its own ``NemirtingasEpicEmu.json`` in its private overlay layer of the game's folder."""
+    if not epic.patched(game):
+        _report(f'warning: {game} does not run the Epic emulator, so the seats will not find each other. Patch it first: ludex patches patch --directory "{game}" nemirtingas_epic')
+    folders = epic.emulator_folders(game)
+    for player in players:
+        epic_id, product_id = epic.epic_ids(player)
+        upper = epic.layer_upper(storage, player, str(game))
+        for folder in folders:
+            target = upper / folder / epic.FOLDER / epic.FILE
+            try:
+                upper.mkdir(parents=True, exist_ok=True)
+                if not target.parent.resolve().is_relative_to(upper.resolve()):
+                    _report(f"{player}: skipped {target}: it leaves the player's layer")
+                    continue
+                epic.set_user(target, player, epic_id, product_id, seed=game / folder / epic.FOLDER / epic.FILE)
+            except (OSError, ValueError) as error:
+                _report(f"{player}: could not write the Epic identity: {error}")
+            else:
+                _report(f"{player}: Epic id {epic_id} -> {target}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,12 +289,16 @@ def main(argv: list[str] | None = None) -> int:
     seats = parser.add_mutually_exclusive_group(required=True)
     seats.add_argument("--profile", help="the seats of this saved CouchPlay profile")
     seats.add_argument("--players", type=int, choices=range(2, 5), help="the seats of a quick session: player1..playerN")
-    parser.add_argument("--app-id", required=True)
-    parser.add_argument("--game-dir", type=Path, help="the folder the game is installed in, as Ludex reports it")
+    parser.add_argument("--emulator", choices=("gbe", "epic"), default="gbe", help="gbe: a Steam game with gbe_fork; epic: an Epic game with Nemirtingas' emulator")
+    parser.add_argument("--app-id", help="gbe: the Steam app id")
+    parser.add_argument("--game-dir", type=Path, help="the folder the game is installed in, as Ludex reports it (epic: also the folder CouchPlay overlays)")
     parser.add_argument("couchplay", nargs=argparse.REMAINDER, help="after --: the CouchPlay command to run")
     args = parser.parse_args(argv)
     couchplay = args.couchplay[1:] if args.couchplay[:1] == ["--"] else args.couchplay
-    if not (args.app_id.isascii() and args.app_id.isdigit()):
+    if args.emulator == "epic":
+        if not args.players or args.game_dir is None:
+            parser.error("--emulator epic needs --players and --game-dir")
+    elif not (args.app_id and args.app_id.isascii() and args.app_id.isdigit()):
         parser.error("--app-id takes digits")
     if not couchplay:
         parser.error("the CouchPlay command is missing")
@@ -283,6 +315,9 @@ def main(argv: list[str] | None = None) -> int:
             print("ludex-couchplay: CouchPlay is already open; close it first, or the LAN agent would stop as soon as it forwards the launch", file=sys.stderr)
             return 2
         storage = storage_dir(install)
+        if args.emulator == "epic":
+            _seed_epic(storage, players, args.game_dir)
+            return asyncio.run(_session(players, {}, couchplay, serve=False))
         ids = {player: str(identity.steam_id(player)) for player in players}
         for player in players:
             prefixes = seat_prefixes(storage, player, args.app_id)

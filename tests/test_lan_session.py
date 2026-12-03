@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -274,3 +276,62 @@ def test_a_user_ini_in_the_games_steam_settings_is_found_because_it_overrides_th
     assert lan_session.shared_identity(tmp_path) is None
     (settings / "configs.user.ini").write_text("")
     assert lan_session.shared_identity(tmp_path) == settings / "configs.user.ini"
+
+
+def test_each_epic_seat_gets_its_own_identity_in_its_layer_and_the_game_folder_is_left_alone(tmp_path):
+    from ludex_couchplay.lan.backends.nemirtingas import settings as epic
+
+    game = tmp_path / "Game"
+    (game / "nepice_settings").mkdir(parents=True)
+    (game / "EOSSDK-Win64-Shipping.dll").write_bytes(b"emulator")
+    (game / "EOSSDK-Win64-Shipping.dll.bak").write_bytes(b"original")
+    original = '{"EOSEmu": {"Application": {"AppId": "X"}, "User": {"EpicId": "00", "Language": "en"}}}'
+    (game / "nepice_settings/NemirtingasEpicEmu.json").write_text(original)
+    storage = tmp_path / "players"
+    lan_session._seed_epic(storage, ["player1", "player2"], game)
+    seen = {}
+    for player in ("player1", "player2"):
+        data = json.loads((epic.layer_upper(storage, player, str(game)) / "nepice_settings/NemirtingasEpicEmu.json").read_text())
+        assert data["EOSEmu"]["Application"] == {"AppId": "X"} and data["EOSEmu"]["User"]["Language"] == "en"  # the game's own file is the seed
+        seen[player] = data["EOSEmu"]["User"]
+    assert seen["player1"]["UserName"] == "player1" and seen["player1"]["EpicId"] != seen["player2"]["EpicId"]
+    assert (seen["player1"]["EpicId"], seen["player1"]["ProductUserId"]) == epic.epic_ids("player1")
+    assert (game / "nepice_settings/NemirtingasEpicEmu.json").read_text() == original
+    assert epic.patched(game) is True and epic.patched(tmp_path / "nope") is False and epic.patched(None) is None
+
+
+def test_the_layer_of_a_folder_is_named_as_couchplay_names_it(tmp_path):
+    from ludex_couchplay.lan.backends.nemirtingas import settings as epic
+
+    # PlayerStore::layerDir: first 16 hex digits of sha256 of the cleaned path
+    assert epic.layer_upper(tmp_path, "player1", "/mnt/g//Game/") == tmp_path / "player1/layers/" / hashlib.sha256(b"/mnt/g/Game").hexdigest()[:16] / "upper"
+
+
+def test_an_epic_session_runs_without_the_gbe_agent_and_needs_a_folder_and_seats(session, tmp_path, monkeypatch):
+    seeded = []
+    monkeypatch.setattr(lan_session, "_seed_epic", lambda *args: seeded.append(args))
+
+    async def no_agent(self):
+        raise AssertionError("the gbe agent must not run for an Epic game")
+
+    monkeypatch.setattr(lan_session.Agent, "serve", no_agent)
+    argv = ["--emulator", "epic", "--players", "2", f"--game-dir={tmp_path}", "--", sys.executable, "-c", "raise SystemExit(4)"]
+    assert lan_session.main(argv) == 4 and seeded[0][1:] == (["player1", "player2"], tmp_path)
+    for bad in (["--emulator", "epic", "--players", "2"], ["--emulator", "epic", "--profile", "steam", f"--game-dir={tmp_path}"]):
+        with pytest.raises(SystemExit):
+            lan_session.main([*bad, "--", "true"])
+
+
+def test_set_user_for_epic_does_not_follow_a_symlink_and_writes_into_a_fresh_file(tmp_path):
+    from ludex_couchplay.lan.backends.nemirtingas.settings import set_user as set_epic
+
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}")
+    link = tmp_path / "link.json"
+    link.symlink_to(outside)
+    with pytest.raises(OSError):
+        set_epic(link, "player1", "a" * 32, "b" * 32)
+    assert outside.read_text() == "{}"
+    fresh = tmp_path / "new/NemirtingasEpicEmu.json"
+    set_epic(fresh, "player1", "a" * 32, "b" * 32)
+    assert json.loads(fresh.read_text()) == {"EOSEmu": {"User": {"EpicId": "a" * 32, "ProductUserId": "b" * 32, "UserName": "player1"}}}
