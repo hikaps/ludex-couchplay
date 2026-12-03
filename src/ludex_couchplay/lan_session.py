@@ -262,26 +262,36 @@ async def _session(players: list[str], ids: dict[str, str], couchplay: list[str]
                 await agent
 
 
-def _seed_epic(storage: Path, players: list[str], game: Path) -> None:
-    """Give each seat its own ``NemirtingasEpicEmu.json`` in its private overlay layer of the game's folder."""
+def _seed_epic(storage: Path, players: list[str], game: Path) -> bool:
+    """Give each seat its own ``NemirtingasEpicEmu.json`` in its private overlay layer of the game's folder.
+
+    False when a seat could not get one (or the game has no EOS DLL to take it): every seat would then be the same player.
+    """
     if not epic.patched(game):
         _report(f'warning: {game} does not run the Epic emulator, so the seats will not find each other. Patch it first: ludex patches patch --directory "{game}" nemirtingas_epic')
     folders = epic.emulator_folders(game)
+    if not folders:
+        _report(f"{game} has no EOSSDK-Win64/Win32-Shipping.dll, so there is no emulator identity to give the seats")
+        return False
+    done = True
     for player in players:
         epic_id, product_id = epic.epic_ids(player)
+        root = storage / player
         upper = epic.layer_upper(storage, player, str(game))
         for folder in folders:
             target = upper / folder / epic.FOLDER / epic.FILE
+            if epic.has_link(root, target.parent):
+                _report(f"{player}: skipped {target}: a folder on its way is a symlink")
+                done = False
+                continue
             try:
-                upper.mkdir(parents=True, exist_ok=True)
-                if not target.parent.resolve().is_relative_to(upper.resolve()):
-                    _report(f"{player}: skipped {target}: it leaves the player's layer")
-                    continue
                 epic.set_user(target, player, epic_id, product_id, seed=game / folder / epic.FOLDER / epic.FILE)
             except (OSError, ValueError) as error:
                 _report(f"{player}: could not write the Epic identity: {error}")
+                done = False
             else:
                 _report(f"{player}: Epic id {epic_id} -> {target}")
+    return done
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -316,7 +326,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         storage = storage_dir(install)
         if args.emulator == "epic":
-            _seed_epic(storage, players, args.game_dir)
+            if not _seed_epic(storage, players, args.game_dir):
+                return 2
             return asyncio.run(_session(players, {}, couchplay, serve=False))
         ids = {player: str(identity.steam_id(player)) for player in players}
         for player in players:

@@ -7,6 +7,8 @@ seat of a session would read the same one. A seat gets its own by running the ga
 
 from __future__ import annotations
 
+import contextlib
+import filecmp
 import hashlib
 import json
 import os
@@ -33,10 +35,23 @@ def epic_ids(player: str) -> tuple[str, str]:
 def layer_upper(storage: Path, player: str, source: str) -> Path:
     """Where CouchPlay keeps a player's writes to the overlay of ``source``: ``<player>/layers/<hash>/upper``.
 
-    The hash is that of the cleaned path, as ``PlayerStore::layerDir`` makes it.
+    The hash is that of the cleaned path, as ``PlayerStore::layerDir`` makes it (Qt also folds a leading ``//``).
     """
-    key = hashlib.sha256(posixpath.normpath(source).encode()).hexdigest()[:16]
+    key = hashlib.sha256(("/" + posixpath.normpath(source).lstrip("/")).encode()).hexdigest()[:16]
     return storage / player / "layers" / key / "upper"
+
+
+def has_link(base: Path, path: Path) -> bool:
+    """Whether ``base`` or a folder from it down to ``path`` is a symlink. A game running in a seat can plant one in
+    its layer, and a write through it would land wherever it points."""
+    current = base
+    if current.is_symlink():
+        return True
+    for part in path.relative_to(base).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
 
 
 def emulator_folders(game: Path) -> list[Path]:
@@ -57,16 +72,16 @@ def patched(game: Path | None) -> bool | None:
         return None
     for directory, _, names in os.walk(game):
         for name in names:
-            if name in DLLS and (backup := Path(directory, name + ".bak")).is_file():
-                try:
-                    if Path(directory, name).read_bytes() != backup.read_bytes():
+            dll, backup = Path(directory, name), Path(directory, name + ".bak")
+            if name in DLLS and not dll.is_symlink() and dll.is_file() and not backup.is_symlink() and backup.is_file():
+                with contextlib.suppress(OSError):
+                    if not filecmp.cmp(dll, backup, shallow=False):
                         return True
-                except OSError:
-                    continue
     return False
 
 
-def _read(path: Path) -> dict:
+def _read(path: Path) -> dict | None:
+    """The settings in ``path``; None when it does not exist."""
     try:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path, flags), encoding="utf-8") as file:
@@ -74,7 +89,7 @@ def _read(path: Path) -> dict:
                 raise OSError(f"{path} is not a regular file")
             data = json.load(file)
     except FileNotFoundError:
-        return {}
+        return None
     return data if isinstance(data, dict) else {}
 
 
@@ -84,7 +99,9 @@ def set_user(path: Path, name: str, epic_id: str, product_id: str, seed: Path | 
     A file that does not exist yet starts from ``seed`` (the game's own, if it has run) or from nothing: the emulator
     fills in what is missing.
     """
-    data = _read(path) or (_read(seed) if seed is not None else {})
+    data = _read(path)
+    if data is None:  # only a file that does not exist yet starts from the game's own
+        data = (_read(seed) if seed is not None else None) or {}
     emu = data.setdefault("EOSEmu", {})
     if not isinstance(emu, dict):
         emu = data["EOSEmu"] = {}

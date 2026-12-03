@@ -182,6 +182,7 @@ def test_an_epic_game_with_a_program_gets_one_overlaid_game_folder_so_each_seat_
     [epic] = [a for a in cp.actions("epic", "abc123", {"lan": "yes", "players": "2"}, context) if a.id == "split-screen-epic"]
     boot, session = epic.argv[: epic.argv.index("--")], epic.argv[epic.argv.index("--") + 1 :]
     assert boot[5:] == ["--emulator", "epic", "--players", "2", f"--game-dir={context.folder}"]
+    assert session[:4] == [native, "--quick", "2", "--exit-after-session"]  # as many seats as the bootstrap seeds
     assert ["--mount", f"{context.folder}:overlay"] == session[session.index("--mount") : session.index("--mount") + 2]
     assert "GAMEID=umu-abc123" in session and session[-2:] == [str(umu.resolve()), str(exe)]
     for store, settings, ctx in (("epic", {}, context), ("epic", {"lan": "yes"}, CTX), ("heroic", {"lan": "yes"}, context)):

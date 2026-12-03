@@ -117,11 +117,11 @@ emulator (`ludex patches patch … nemirtingas_epic`, v1.19.0) keeps its ids and
 the same folder, so every seat would be the same player. The action runs the game's program in a quick session with
 `--mount GAMEFOLDER:overlay` (a private writable layer per seat, the folder itself untouched; needs a CouchPlay with
 that option) and, before the start, writes each seat's `EpicId`, `ProductUserId` and `UserName` into the seat's
-layer (`<storage>/<player>/layers/<first 16 hex of sha256(game folder)>/upper/…`), seeded from the game's own file.
+layer (`<storage>/<player>/layers/<first 16 hex of sha256 of the cleaned game folder path>/upper/…`), seeded from the game's own file.
 
-There is no agent for Epic yet: the emulator's wire protocol (UDP on `127.0.0.1:51789`+, as seen on one machine) has not
-been decoded, so the invite overlay cannot send or receive Epic invites. The seats can only find each other through
-the game's own lobby or browse screens.
+There is no agent for Epic yet: the emulator's wire protocol has not been decoded, so the invite overlay cannot send or
+receive Epic invites. Whether the seats find each other through the game's own lobby or browse screens depends on the
+game and has not been verified.
 
 ## Development
 
