@@ -170,3 +170,20 @@ def test_a_steam_game_with_a_program_runs_without_steam_in_a_quick_session_for_l
     assert session[-2:] == [str(umu.resolve()), str(exe)]
     [no_program] = [a for a in cp.actions("steam", "49520", {"lan": "yes", "profile": "Couch"}, CTX) if a.id == "split-screen-lan"]
     assert no_program.argv[5:7] == ["--profile", "Couch"]  # nothing to run without Steam: the profile's seats start Steam
+
+
+def test_an_epic_game_with_a_program_gets_one_overlaid_game_folder_so_each_seat_keeps_its_own_identity(native, tmp_path, monkeypatch):
+    context, exe = _local(tmp_path, runner="GE-Proton")
+    umu = tmp_path / "umu-run"
+    umu.write_text("")
+    which = {"couchplay-gamemode": native, "umu-run": str(umu)}
+    monkeypatch.setattr(cp.shutil, "which", lambda name: which.get(name))
+    monkeypatch.setattr(cp, "resolve_runner", lambda ref: type("R", (), {"path": Path("/runners") / ref})())
+    [epic] = [a for a in cp.actions("epic", "abc123", {"lan": "yes", "players": "2"}, context) if a.id == "split-screen-epic"]
+    boot, session = epic.argv[: epic.argv.index("--")], epic.argv[epic.argv.index("--") + 1 :]
+    assert boot[5:] == ["--emulator", "epic", "--players", "2", f"--game-dir={context.folder}"]
+    assert session[:4] == [native, "--quick", "2", "--exit-after-session"]  # as many seats as the bootstrap seeds
+    assert ["--mount", f"{context.folder}:overlay"] == session[session.index("--mount") : session.index("--mount") + 2]
+    assert "GAMEID=umu-abc123" in session and session[-2:] == [str(umu.resolve()), str(exe)]
+    for store, settings, ctx in (("epic", {}, context), ("epic", {"lan": "yes"}, CTX), ("heroic", {"lan": "yes"}, context)):
+        assert "split-screen-epic" not in [a.id for a in cp.actions(store, "abc123", settings, ctx)]  # opt-in, needs the folder

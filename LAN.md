@@ -109,6 +109,20 @@ couchplay-lan-overlay --player "Player 2" --pane 1920,0,1920,1080
 Requires a CouchPlay with `pad capture` (not released yet). Run one overlay per player. Without `--pane` the pane is
 asked of CouchPlay (`pad panes`); pass it by hand when that is unavailable.
 
+## Epic games (Nemirtingas)
+
+Only the identity part exists: "Play split-screen with separate Epic players" (`couchplay.lan yes`). Nemirtingas'
+emulator (`ludex patches patch … nemirtingas_epic`, v1.19.0) keeps its ids and name in
+`nepice_settings/NemirtingasEpicEmu.json`, in the game's folder next to `EOSSDK-*-Shipping.dll`. Every seat runs
+the same folder, so every seat would be the same player. The action runs the game's program in a quick session with
+`--mount GAMEFOLDER:overlay` (a private writable layer per seat, the folder itself untouched; needs a CouchPlay with
+that option) and, before the start, writes each seat's `EpicId`, `ProductUserId` and `UserName` into the seat's
+layer (`<storage>/<player>/layers/<first 16 hex of sha256 of the cleaned game folder path>/upper/…`), seeded from the game's own file.
+
+There is no agent for Epic yet: the emulator's wire protocol has not been decoded, so the invite overlay cannot send or
+receive Epic invites. Whether the seats find each other through the game's own lobby or browse screens depends on the
+game and has not been verified.
+
 ## Development
 
 ```sh

@@ -130,6 +130,18 @@ def actions(store: str, store_id: str, settings: Mapping[str, str], context: Gam
                 [*boot, "--profile", profile, "--app-id", str(store_id), *where, "--",
                  *start, "--profile", profile, "--start", "--exit-after-session", "--game", game],
             ))
+    elif store == "epic" and settings.get("lan") == "yes" and context.folder and players in PLAYERS:
+        # An Epic game patched with Nemirtingas' emulator: its program runs in each seat of a quick session, with the game's
+        # folder as a private overlay per seat, so each seat's emulator keeps its own identity (needs CouchPlay's --mount PATH:overlay).
+        if (local := local_program(context, f"umu-{store_id}")) is not None:
+            options, program, folder = local
+            found.append(GameAction(
+                "split-screen-epic", "Play split-screen with separate Epic players",
+                [sys.executable, "-P", "-c", LAN_BOOT, str(Path(__file__).resolve().parents[1]),
+                 "--emulator", "epic", "--players", players, f"--game-dir={context.folder}", "--",
+                 *start, "--quick", players, "--exit-after-session", "--mount", f"{context.folder}:overlay",
+                 *options, "--cwd", str(folder), "--", *program],
+            ))
     if game and profile and quick:
         found.append(GameAction("quick", f"Quick split-screen ({players} players)", quick))
     return found
@@ -142,7 +154,7 @@ PLUGIN = Provider(
     settings=(
         ConfigField("profile", "CouchPlay profile for \"Play split-screen\" on Steam, Heroic and Epic games (leave empty for a quick session)", optional=True),
         ConfigField("players", "Players in a quick session", optional=True, kind="choice", choices=PLAYERS),
-        ConfigField("lan", "Also offer \"Play split-screen with LAN invites\" on Steam games (gbe_fork; runs the game's program without Steam, else needs the profile)", optional=True, kind="yes_no"),
+        ConfigField("lan", "Also offer a LAN split-screen action: invites for Steam games (gbe_fork) and separate players for Epic games (Nemirtingas), run from the game's program", optional=True, kind="yes_no"),
     ),
     actions=actions,
 )
